@@ -268,6 +268,38 @@ let parse_row_amount ~book ~measure amount_str =
 let format_signed ~book ~measure (amount : Z.t) =
   (if Z.sign amount > 0 then "+" else "") ^ B.format book measure amount
 
+(* The amount that balances the Movement, offered on the focused empty amount.
+
+   wallet -1200, food 800 and an empty amount on a third row offer 400.
+   Nothing is filled until Enter on that field: the household sees the number
+   first, and every other posting must already hold a valid amount, so the offer
+   is arithmetic on what was typed, never a guess. *)
+let remainder ~book t =
+  if t.focus < 3 || t.focus >= action_start t || is_locus t then None
+  else
+    let index = row_index t in
+    match List.nth_opt t.rows index with
+    | Some row when String.trim row.amount = "" -> (
+        let others = List.filteri (fun i _ -> i <> index) t.rows in
+        let add sum row =
+          match (sum, parse_row_amount ~book ~measure:t.measure row.amount) with
+          | Some sum, Ok amount -> Some (Z.add sum amount)
+          | _ -> None
+        in
+        match List.fold_left add (Some Z.zero) others with
+        | Some sum when not (Z.equal sum Z.zero) -> Some (Z.neg sum)
+        | _ -> None)
+    | _ -> None
+
+let remainder_hint ~book t =
+  match (t.phase, t.notice) with
+  | Form, "" -> (
+      match remainder ~book t with
+      | Some amount ->
+          Ui_text.format_message "Remainder: %s   Enter fills" (B.format book t.measure amount)
+      | None -> "")
+  | _ -> t.notice
+
 (* New postings put the focus on the first action, as after a remainder fill. *)
 let with_rows t rows = settle { t with rows; focus = action_start { t with rows } }
 
@@ -692,14 +724,17 @@ let rec handle ~new_id ~book ~base_revision ~blocked ~dimensions ~width_of t
           | `ASCII 'd', [ `Ctrl ] -> update (drop_row t)
           | `ASCII 'u', [ `Ctrl ] -> update (fill_unresolved_remainder ~book t)
           | `ASCII 's', [ `Ctrl ] -> update (preview ~new_id ~book ~base_revision ~blocked t)
-          | `Enter, [] ->
-              if is_locus t then update (accept ~book t)
-              else if t.focus = action_start t || t.focus = action_start t - 1 then
-                update (preview ~new_id ~book ~base_revision ~blocked t)
-              else if t.focus = action_start t + 1 then update (add_row t)
-              else if t.focus = action_start t + 2 then drop_row t |> update
-              else if t.focus = action_start t + 3 then Closed t
-              else update (move_focus t 1)
+          | `Enter, [] -> (
+              match remainder ~book t with
+              | Some amount -> update (set_value t (B.format book t.measure amount))
+              | None ->
+                  if is_locus t then update (accept ~book t)
+                  else if t.focus = action_start t || t.focus = action_start t - 1 then
+                    update (preview ~new_id ~book ~base_revision ~blocked t)
+                  else if t.focus = action_start t + 1 then update (add_row t)
+                  else if t.focus = action_start t + 2 then drop_row t |> update
+                  else if t.focus = action_start t + 3 then Closed t
+                  else update (move_focus t 1))
           | (`Arrow `Up, [] | `Arrow `Down, []) when is_locus t ->
               let choices = candidates ~book t in
               let n = List.length choices in
@@ -831,6 +866,7 @@ let original_amount_screen ~book:_ ~dimensions:(width, height) ~width_of t (ed :
 let screen ?surface ~book ~dimensions:(width, height) ~width_of t =
   let width = max 0 width and height = max 0 height in
   let raw style text = (style, O.pad ~width_of width text) in
+  let t = { t with notice = remainder_hint ~book t } in
   match t.phase with
   | Quick q ->
       (* The quick capture is one bounded modal; the Shell places it. *)

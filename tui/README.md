@@ -117,6 +117,8 @@ Cancelは削除ではなく下書き保持。本文と背景は通常のトー�
 DateまたはMeasureだけを変更した場合も、Esc後の次回Record起動でその下書きを再開する（終了・再起動後には残らない）。
 
 - `Tab`／`Shift-Tab`：項目。Enter：候補確定・次項目・Preview。
+- 空のAmountにいて、ほかの行の金額がすべて入っていれば、つり合う残り（`Remainder: 400   Enter fills`）を
+  見せる。Enterでその行に入れ、次のEnterで進む。見せる前に入れることはない。
 - `←→`／Home／End／Backspace：文字カーソルと削除。
 - `↑↓`：Locus候補。`Ctrl-N`：行追加。`Ctrl-D`：行削除（新規・支払い入力）。
 - `Ctrl-S`：Previewを開く。保存はしない。Esc／Cancel：下書きを保持して閉じる。

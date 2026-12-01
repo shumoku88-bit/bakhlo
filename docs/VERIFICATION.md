@@ -11,6 +11,14 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Record offers the remainder on an empty amount (2026-12-01)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0), with the new
+  `remainder-offered`, `remainder-enter-fills`, `remainder-then-preview`,
+  `remainder-keeps-sign` and `remainder-needs-every-other-amount` checks. Changing the
+  expected text once made `remainder-offered` fail, so the checks run.
+- Latest-data check, CI, physical terminal/IME and P7/power loss **not executed** yet.
+
 ## Daily Pace History shows each day's Change (2026-11-28)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0), with the new

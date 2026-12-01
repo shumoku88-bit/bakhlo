@@ -238,6 +238,25 @@ let self_check ~width_of () =
   require
     (contains unbalanced "unbalanced" && not (contains unbalanced "Record / Preview"))
     "exact-unbalanced-refusal";
+  (* An empty amount offers the remainder; Enter writes it, the next Enter previews. *)
+  let two_loci ?(wallet = "") ?(food = "") () =
+    create () |> fun t ->
+    text t "q 食事" |> fun t ->
+    key (key t `Tab) `Tab |> fun t ->
+    key (text t "wallet") `Enter |> fun t ->
+    key (text t wallet) `Tab |> fun t -> text (key (text t "food") `Enter) food
+  in
+  let empty_food = two_loci ~wallet:"-100" () in
+  require (contains empty_food "Remainder: 100   Enter fills") "remainder-offered";
+  let filled = key empty_food `Enter in
+  require (not (contains filled "Remainder:")) "remainder-enter-fills";
+  require (contains (key filled `Enter) "Record / Preview") "remainder-then-preview";
+  let empty_wallet =
+    two_loci ~food:"+100" () |> fun t ->
+    update t (`Key (`Tab, [ `Shift ])) |> fun t -> update t (`Key (`Tab, [ `Shift ]))
+  in
+  require (contains empty_wallet "Remainder: -100   Enter fills") "remainder-keeps-sign";
+  require (not (contains (two_loci ()) "Remainder:")) "remainder-needs-every-other-amount";
   let invalid = prepare ~amount:"500/0" () |> fun t -> key t `Enter in
   require
     (contains invalid "divides by zero"
