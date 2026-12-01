@@ -17,7 +17,9 @@ human acceptance and P7/power loss apart. What changed and why is that commit's 
   `remainder-offered`, `remainder-enter-fills`, `remainder-then-preview`,
   `remainder-keeps-sign` and `remainder-needs-every-other-amount` checks. Changing the
   expected text once made `remainder-offered` fail, so the checks run.
-- Latest-data check, CI, physical terminal/IME and P7/power loss **not executed** yet.
+- CI for `36bedc7` passed, the Linux PTY lane included
+  ([run 46594773407](https://github.com/shumoku88-bit/bakhlo/actions/runs/46594773407)).
+- Latest-data check, physical terminal/IME and P7/power loss **not executed**.
 
 ## Daily Pace History shows each day's Change (2026-11-28)
 
