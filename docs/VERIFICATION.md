@@ -11,6 +11,18 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Completion choices are framed (2026-12-02)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0), with the new
+  `continuation-choices-framed` check. Run against the unframed screen, it failed
+  (`self-check failed: continuation-choices-framed`), so the check runs.
+- A throwaway renderer (not committed) drew the synthetic continuation prompt at
+  120×30 before and after the change. Before, the choices were unframed text over the
+  Scheduled list. After, they sit in a `╭─ Scheduled / Completion / Existing Plan ─╮` frame
+  like Review. At 60×14 the compact frame keeps all three choices.
+- Latest-data check: not executed (a layout-only change). Physical terminal: not
+  executed by the AI; moko saw the unframed screen on 2026-12-02.
+
 ## Record offers the remainder on an empty amount (2026-12-01)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0), with the new

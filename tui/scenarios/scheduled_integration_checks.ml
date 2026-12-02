@@ -1003,6 +1003,16 @@ let continuation_checks ~width_of ~directory home =
   | _ -> raise (F.Refused "continuation-default-not-keep"));
   let kept = key ~width_of completed `Enter in
   require (no_modal kept && F.read path = after_payment) "continuation-keep-never-creates";
+  (* The choices are framed like Review, so they never read as rows of the
+     Scheduled screen behind them. *)
+  let choices = Option.get (R.overlay_screen ~dimensions:(80, 24) ~width_of completed) in
+  require
+    (match choices with
+    | (_, top) :: _ ->
+        String.starts_with ~prefix:"╭" top
+        && Base.String.is_substring top ~substring:"Existing Plan"
+    | [] -> false)
+    "continuation-choices-framed";
   let review =
     key ~width_of completed `Tab |> fun s ->
     key ~width_of s `Tab |> fun s -> key ~width_of s `Enter

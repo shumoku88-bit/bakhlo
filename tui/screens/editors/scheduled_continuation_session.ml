@@ -113,11 +113,11 @@ let screen ~dimensions:((width, height) as dimensions) ~width_of t =
           ~selected:None rows
         @ [ (O.Status, O.clip_text ~width_of width t.notice) ]
       else
-        let context, labels =
+        let title, context, labels =
           match t.candidate with
           | Some p ->
-              ( [
-                  "Scheduled / Completion / Existing Plan";
+              ( "Scheduled / Completion / Existing Plan",
+                [
                   "Completed: " ^ O.visible t.source.id;
                   "Later: " ^ O.visible p.id;
                   "Due: " ^ p.day;
@@ -126,8 +126,8 @@ let screen ~dimensions:((width, height) as dimensions) ~width_of t =
                 ],
                 [ "Keep as is"; "Add another"; "Review" ] )
           | None ->
-              ( [
-                  "Scheduled / Completion / Next Plan";
+              ( "Scheduled / Completion / Next Plan",
+                [
                   "Completed: " ^ O.visible t.source.id;
                   "No similar later current-open plan found.";
                   "Nothing will be inferred or created automatically.";
@@ -135,23 +135,29 @@ let screen ~dimensions:((width, height) as dimensions) ~width_of t =
                 ],
                 [ "Done"; "Defer to Attention"; "Add next" ] )
         in
+        (* The choices sit in the same frame as Review, so the pane never reads as
+           more rows of the screen behind it. The frame takes two rows and the
+           notice one; the choices keep their three rows before the context. *)
+        let inner = max 0 (width - 4) and room = max 0 (height - 3) in
         let context =
-          List.filteri (fun i _ -> i < max 0 (height - 4)) context
-          |> List.map (fun text -> (O.Chrome, O.clip_text ~width_of width text))
+          List.filteri (fun i _ -> i < max 0 (room - 4)) context
+          |> List.map (fun text -> (O.Chrome, O.clip_text ~width_of inner text))
         in
         let view =
-          Panel.window ~capacity:(min 3 (height - 1)) ~count:3 ~scroll:0 ~selected:(Some t.choice)
+          Panel.window ~capacity:(min 3 room) ~count:3 ~scroll:0 ~selected:(Some t.choice)
         in
         let choices =
           labels
           |> List.mapi (fun i label ->
               ( (if i = t.choice then O.Active else O.Plain),
-                O.clip_text ~width_of width ((if i = t.choice then "> " else "  ") ^ label) ))
+                O.clip_text ~width_of inner ((if i = t.choice then "> " else "  ") ^ label) ))
           |> List.filteri (fun i _ -> i >= view.start && i < view.start + view.capacity)
         in
-        let rows = context @ choices in
-        rows
-        @ List.init (max 0 (height - 1 - List.length rows)) (fun _ -> (O.Plain, ""))
+        let gap = if context = [] then [] else [ (O.Plain, "") ] in
+        Panel.frame_rows ~width_of ~width
+          ~height:(max 0 (height - 1))
+          ~focused:true ~title
+          (context @ gap @ choices)
         @ [ (O.Status, O.clip_text ~width_of width t.notice) ]
     in
     List.map (fun (style, text) -> (style, O.pad ~width_of width text)) rows
