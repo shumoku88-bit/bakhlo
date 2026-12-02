@@ -20,6 +20,8 @@ human acceptance and P7/power loss apart. What changed and why is that commit's 
   120×30 before and after the change. Before, the choices were unframed text over the
   Scheduled list. After, they sit in a `╭─ Scheduled / Completion / Existing Plan ─╮` frame
   like Review. At 60×14 the compact frame keeps all three choices.
+- CI for `fab8ea6` passed, the Linux PTY lane included
+  ([run 46833019777](https://github.com/shumoku88-bit/bakhlo/actions/runs/46833019777)).
 - Latest-data check: not executed (a layout-only change). Physical terminal: not
   executed by the AI; moko saw the unframed screen on 2026-12-02.
 
