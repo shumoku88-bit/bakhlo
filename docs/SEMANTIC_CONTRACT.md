@@ -20,11 +20,14 @@ them, Bakhlo applies its own write policies (`household/book.ml`):
 - an empty memo is no memo;
 - an entry is saved only if its TX reads back as the same entry.
 
-## S1 — One operational authority
+## S1 — One household book
 
-Exactly one selected system/data authority owns ordinary household recording.
-Bakhlo has held that authority since the user-approved 2026-10-21 cutover.
-LOAM is a frozen reference, not a second recording authority.
+The household is the one `book.txt` in `../bakhlo-data`, recorded with Bakhlo since the
+user-approved 2026-10-21 cutover. User decision (2026-12-03): no rule says only Bakhlo
+writes it; the user may record with any program they choose (today `bk` and bqn-book's
+Emacs screen). Every writer takes `book.txt.lock` and refuses a book changed since it
+was loaded, so one writes at a time and none loses another's record.
+LOAM is a frozen reference, not a recording tool.
 
 Implementation changes, representation migration, identity normalization, and
 corrections of household facts are distinct operations. Do not silently invent,

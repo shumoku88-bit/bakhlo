@@ -11,6 +11,13 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Any program may record the household (2026-12-03)
+
+- Documentation only (S1 and AGENTS.md "Data and authority"); no code changed.
+- `./tools/check` passed (exit 0); its privacy-scan checked the 2 changed files with
+  no match.
+- Latest-data check: not executed (no behavior changed).
+
 ## Completion choices are framed (2026-12-02)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0), with the new

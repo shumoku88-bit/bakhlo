@@ -141,10 +141,12 @@ user-approved migration of `../bakhlo-data` (Principles).
 
 - Cutover (user decision 2026-10-21): the operational household is `../bakhlo-data`
   (imported once by `./tools/import-loam`; see its `LOAM-RECORD.md`). The AI never
-  writes it; only the user records, through `bk` or, since 2026-11-24 (user decision),
-  bqn-book's Emacs screen (`../bqn-book`, the same book.txt in BQN). Both take
-  `book.txt.lock` and refuse a book changed since it was loaded, so one writes at a
-  time and neither loses the other's record (bqn-book `tests/test_with_bk.sh`). AI
+  writes it; only the user records. User decision (2026-12-03): no rule says only Bakhlo
+  writes it; the user may record with any program they choose, today `bk` and, since
+  2026-11-24 (user decision), bqn-book's Emacs screen (`../bqn-book`, the same book.txt
+  in BQN). Every writer takes `book.txt.lock` and refuses a book changed since it was
+  loaded, so one writes at a time and none loses another's record (bqn-book
+  `tests/test_with_bk.sh`). AI
   checks use copies in ignored scratch. The user opens it with `./tools/household`,
   which on exit commits changes and pushes them to the private GitHub backup
   `shumoku88-bit/bakhlo-data` (user decision 2026-10-21); bqn-book does the same after
@@ -154,7 +156,7 @@ user-approved migration of `../bakhlo-data` (Principles).
   original through canonical LOAM commands/publishers, after preserving a recoverable
   backup and checking duplicates, corrections, reversals and payment-plan links.
   Never edit canonical `.loam` bytes directly or guess unsupported operations.
-  Bakhlo remains the operational authority; this permits no automatic synchronization
+  `../bakhlo-data` remains the operational household; this permits no automatic synchronization
   or other recovery/write. Read-only copies and bounded retained-operation inventory
   remain approved. Keep private data and counts in ignored scratch only; never in fixtures,
   commits or public output. User decision (2026-10-20): no private household text
