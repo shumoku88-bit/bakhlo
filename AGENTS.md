@@ -146,7 +146,8 @@ user-approved migration of `../bakhlo-data` (Principles).
   2026-11-24 (user decision), bqn-book's Emacs screen (`../bqn-book`, the same book.txt
   in BQN). Every writer takes `book.txt.lock` and refuses a book changed since it was
   loaded, so one writes at a time and none loses another's record (bqn-book
-  `tests/test_with_bk.sh`). AI
+  `tests/test_with_bk.sh`; uxn-kakeibo's exception, user decision 2026-12-04, is in
+  `docs/SEMANTIC_CONTRACT.md` S1). AI
   checks use copies in ignored scratch. The user opens it with `./tools/household`,
   which on exit commits changes and pushes them to the private GitHub backup
   `shumoku88-bit/bakhlo-data` (user decision 2026-10-21); bqn-book does the same after

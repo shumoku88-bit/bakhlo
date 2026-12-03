@@ -27,6 +27,10 @@ user-approved 2026-10-21 cutover. User decision (2026-12-03): no rule says only 
 writes it; the user may record with any program they choose (today `bk` and bqn-book's
 Emacs screen). Every writer takes `book.txt.lock` and refuses a book changed since it
 was loaded, so one writes at a time and none loses another's record.
+User decision (2026-12-04): uxn-kakeibo (`~/Projects/uxn-kakeibo`, a uxn ROM) cannot
+take the lock, because uxn has no file locks. Instead it re-reads the book right before
+writing and refuses a book that differs from the one it loaded. A record lost in the
+short gap between that check and the write is recovered from Git.
 LOAM is a frozen reference, not a recording tool.
 
 Implementation changes, representation migration, identity normalization, and
