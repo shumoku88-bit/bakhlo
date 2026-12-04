@@ -20,6 +20,8 @@ human acceptance and P7/power loss apart. What changed and why is that commit's 
   3 files with no match.
 - Latest-data check: not executed (the household's presets have a name; the change
   only refuses an empty one).
+- CI for `d7e52a6` passed, the Linux PTY lane included
+  ([run 47366691007](https://github.com/shumoku88-bit/bakhlo/actions/runs/47366691007)).
 
 ## Any program may record the household (2026-12-03)
 
