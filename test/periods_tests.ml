@@ -73,4 +73,4 @@ let%expect_test "every period sample gives its listed answer" =
   let counts = Samples.create () in
   Samples.run counts ~dir:"periods" ~blocks:[ "SET" ] ~answer;
   Printf.printf "%d answers, %d failures\n" counts.answers counts.failures;
-  [%expect {| 82 answers, 0 failures |}]
+  [%expect {| 83 answers, 0 failures |}]

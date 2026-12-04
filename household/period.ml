@@ -100,11 +100,13 @@ let cycle presets ~day =
 let window_of cycle day = List.find_opt (contains day) cycle.windows
 
 (* Editing one preset: its dates are replaced (or it is added) only when the whole
-   file still reads and today's single cycle is that preset's; no date is inferred. *)
+   file still reads and today's single cycle is that preset's; no date is inferred.
+   The edit must read back as typed: a line is trimmed before it is split, so an
+   empty name would otherwise turn the first date into the name. *)
 let set_preset presets ~name ~dates ~today =
   let* edited =
     match parse (String.concat "\t" (name :: dates)) with
-    | Ok [ preset ] -> Ok preset
+    | Ok [ preset ] when preset = (name, dates) -> Ok preset
     | Ok _ | Error _ -> Error Malformed
   in
   let next =

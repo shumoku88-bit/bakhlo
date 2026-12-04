@@ -11,6 +11,16 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## An empty preset name is refused (2026-12-05)
+
+- The new `set.answers` sample (empty name, three dates) failed before the change
+  (`want "REFUSED\tmalformed", got "REFUSED\tother-preset:pay"`: the first date had
+  become the name) and passes after it (83 answers, 0 failures).
+- `./tools/check` and `./tools/format --check` passed (exit 0); privacy-scan checked
+  3 files with no match.
+- Latest-data check: not executed (the household's presets have a name; the change
+  only refuses an empty one).
+
 ## Any program may record the household (2026-12-03)
 
 - Documentation only (S1 and AGENTS.md "Data and authority"); no code changed.
