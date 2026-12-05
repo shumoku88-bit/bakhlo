@@ -11,6 +11,22 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## ASCII text skips the full-width table (2026-12-05)
+
+- A throwaway benchmark (not committed, this Intel Mac, 1,000,000 calls each) timed
+  the code of `cfb23d8` (before the rewrites), `8c9a9b0` and this change, in ns per
+  call: `Day.normalize` 837 / 5,373 / 767; `Day.index` 980 / 4,886 / 243;
+  `Day.shift_days` +1 1,459 / 5,372 / 771; `Day.shift_months` +1 2,371 / 5,393 / 813;
+  `Amount.parse_positive` `1,200` 372 / 2,573 / 630 and `(500+300)/2` 895 / 6,589 /
+  1,314.
+- `./tools/startup_probe.exe` at 109,500 synthetic entries (the same book.txt bytes),
+  `cfb23d8` against this change with `8c9a9b0`'s Schedule: cold load 1,108 / 1,134 /
+  1,107 ms against 1,109 / 1,096 / 1,109 ms; save 161 against 145 ms; put_entry
+  6.7 against 6.2 ms (medians of 21). The slow `8c9a9b0` table was not run at this
+  size.
+- The Day and Amount comparison (400,000 and 200,000 inputs, as for `85a9c7e`) gave
+  0 differences; `./tools/check` and `./tools/format --check` passed (exit 0).
+
 ## Finish household/schedule.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
