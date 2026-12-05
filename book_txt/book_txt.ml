@@ -414,6 +414,11 @@ let structure lines =
 
 (* ---- typed lines, still carrying their line numbers ---- *)
 
+(* Each reader below takes one line (or block) that the structure stage let
+   through with the right number of fields; a field that does not read reports
+   into the stage. Within a line, the order in which the readers run decides
+   which of two faults is reported first; it is kept as it was. *)
+
 type tx_at = {
   tx : tx;
   tx_n : int;
@@ -432,248 +437,230 @@ type anchor_at = {
   assert_ns : (int * ((string * string) * Z.t)) list;
 }
 
+(* Every section of the file, typed, in file order. *)
+type typed = {
+  measures_at : (int * (string * int)) list;
+  loci_at : (int * locus) list;
+  roles_at : (int * (string * role)) list;
+  txs_at : tx_at list;
+  plans_at : plan_at list;
+  zero_at : (int * (string * string)) list;
+  openings_at : (int * ((string * string) * string)) list;
+  history_at : (int * ((string * string) * string)) list;
+  anchors_at : anchor_at list;
+  items_at : (int * item) list;
+  closes_at : (int * close) list;
+}
+
+let measure_line st r =
+  match r.f with
+  | [ _; id; scale ] ->
+      let id = token st r.n id and q = integer st r.n scale in
+      let ok = Z.geq q Z.zero && Z.leq q (Z.of_int 9) in
+      if canonical_integer scale && not ok then fault st Bad_scale r.n;
+      (r.n, (id, if ok then Z.to_int q else 0))
+  | _ -> assert false
+
+let locus_line st r =
+  match r.f with
+  | _ :: id :: label :: help :: rest ->
+      let id = token st r.n id in
+      let label = text st r.n label in
+      let help = text st r.n ~may_be_empty:true help in
+      let hidden = rest <> [] in
+      if hidden && rest <> [ "HIDDEN" ] then fault st Bad_hidden r.n;
+      (r.n, { id; label; help; hidden })
+  | _ -> assert false
+
+let role_line st r =
+  match r.f with
+  | [ _; l; name ] -> (
+      let l = token st r.n l in
+      match role_of name with
+      | Some role -> (r.n, (l, role))
+      | None ->
+          fault st Bad_role r.n;
+          (r.n, (l, Asset)))
+  | _ -> assert false
+
+(* TX <id> <day> [DESC <memo>]. *)
+let tx_head st n = function
+  | [ _; "-"; day ] ->
+      fault st Bad_token n;
+      ("-", date st n day, None)
+  | [ _; id; day ] -> (token st n id, date st n day, None)
+  | [ _; "-"; day; _; _ ] ->
+      fault st Bad_token n;
+      ("-", date st n day, None)
+  | [ _; id; day; "DESC"; m ] -> (token st n id, date st n day, Some (text st n m))
+  | [ _; id; day; _; _ ] ->
+      fault st Unknown_line n;
+      (token st n id, date st n day, None)
+  | _ -> assert false
+
+(* One line inside a TX, added to the block read so far; Effects gather in
+   reverse. *)
+let tx_line st a r =
+  match r.f with
+  | "EFFECT" :: l :: m :: q :: key ->
+      let key = match key with [] -> None | [ k ] -> Some (token st r.n k) | _ -> assert false in
+      let e =
+        { locus = token st r.n l; measure = token st r.n m; amount = integer st r.n q; key }
+      in
+      { a with effect_ns = (r.n, e) :: a.effect_ns }
+  | [ "REVERSAL-OF"; t ] ->
+      { a with tx = { a.tx with reversal_of = Some (token st r.n t) }; reversal_n = r.n }
+  | [ "ORIGINAL"; m; q ] ->
+      let o = (token st r.n m, integer st r.n q) in
+      { a with tx = { a.tx with original = Some o }; original_n = r.n }
+  | [ "MERCHANT"; p ] -> { a with tx = { a.tx with merchant = Some (Merchant (token st r.n p)) } }
+  | [ "NONMERCHANT" ] -> { a with tx = { a.tx with merchant = Some Nonmerchant } }
+  | [ "EXCHANGE"; x; y ] ->
+      let x = token st r.n x and y = token st r.n y in
+      { a with tx = { a.tx with exchange = Some (x, y) }; exchange_n = r.n }
+  | _ -> assert false
+
+let tx_block st b =
+  let n = b.head.n in
+  let id, day, memo = tx_head st n b.head.f in
+  let tx =
+    {
+      id;
+      day;
+      memo;
+      effects = [];
+      reversal_of = None;
+      original = None;
+      merchant = None;
+      exchange = None;
+    }
+  in
+  let start = { tx; tx_n = n; effect_ns = []; reversal_n = 0; original_n = 0; exchange_n = 0 } in
+  let a = List.fold_left (tx_line st) start b.inner in
+  let effect_ns = List.rev a.effect_ns in
+  { a with effect_ns; tx = { a.tx with effects = List.map snd effect_ns } }
+
+let plan_block st b =
+  let n = b.head.n in
+  let id, day, measure =
+    match b.head.f with
+    | [ _; id; day; m ] -> (token st n id, date st n day, token st n m)
+    | _ -> assert false
+  in
+  (* The changes gather in reverse, with the ending and its PAID-BY line. *)
+  let line (changes, ending, paid_n) r =
+    match r.f with
+    | [ "CHANGE"; l; q ] -> ((r.n, (token st r.n l, integer st r.n q)) :: changes, ending, paid_n)
+    | [ "PAID-BY"; t ] -> (changes, Some (Paid_by (token st r.n t)), r.n)
+    | [ "CANCELLED"; d ] -> (changes, Some (Cancelled (date st r.n d)), paid_n)
+    | _ -> assert false
+  in
+  let changes, ending, paid_n = List.fold_left line ([], None, 0) b.inner in
+  let change_ns = List.rev changes in
+  {
+    plan = { id; day; measure; changes = List.map snd change_ns; ending };
+    plan_n = n;
+    change_ns;
+    paid_n;
+  }
+
+let coordinate st r =
+  match r.f with _ :: l :: m :: _ -> (token st r.n l, token st r.n m) | _ -> assert false
+
+let opening_line st r =
+  match r.f with [ _; _; _; t ] -> (r.n, (coordinate st r, token st r.n t)) | _ -> assert false
+
+let history_line st r =
+  match r.f with [ _; _; _; d ] -> (r.n, (coordinate st r, date st r.n d)) | _ -> assert false
+
+let anchor_block st b =
+  let last =
+    match b.head.f with
+    | [ _; "-" ] -> None
+    | [ _; t ] -> Some (token st b.head.n t)
+    | _ -> assert false
+  in
+  let also_ns =
+    List.filter_map
+      (fun r -> match r.f with [ "ALSO"; t ] -> Some (r.n, token st r.n t) | _ -> None)
+      b.inner
+  in
+  let assert_ns =
+    List.filter_map
+      (fun r ->
+        match r.f with
+        | [ "ASSERT"; l; m; q ] -> Some (r.n, ((token st r.n l, token st r.n m), integer st r.n q))
+        | _ -> None)
+      b.inner
+  in
+  {
+    anchor = { last; also = List.map snd also_ns; asserts = List.map snd assert_ns };
+    anchor_n = b.head.n;
+    also_ns;
+    assert_ns;
+  }
+
+let item_line st r =
+  match r.f with
+  | [ _; id; kind; when_; context ] ->
+      let id = token st r.n id in
+      let due =
+        match kind with
+        | "DUE_ON" when when_ = "-" ->
+            fault st Bad_due r.n;
+            No_due_date
+        | "DUE_ON" -> Due_on (date st r.n when_)
+        | "NO_DUE_DATE" | "DUE_UNDETERMINED" ->
+            if when_ <> "-" then fault st Bad_due r.n;
+            if kind = "NO_DUE_DATE" then No_due_date else Due_undetermined
+        | _ ->
+            fault st Bad_due r.n;
+            No_due_date
+      in
+      (r.n, { id; due; context = text st r.n context })
+  | _ -> assert false
+
+let close_line st r =
+  match r.f with
+  | [ _; id; day; kind ] ->
+      let item = token st r.n id and day = date st r.n day in
+      let kind =
+        match kind with
+        | "RESOLVED" -> Resolved
+        | "DROPPED" -> Dropped
+        | _ ->
+            fault st Bad_close r.n;
+            Resolved
+      in
+      (r.n, { item; day; kind })
+  | _ -> assert false
+
+(* Section by section, in file order. *)
 let fields st s =
-  let measures =
-    List.map
-      (fun r ->
-        match r.f with
-        | [ _; id; scale ] ->
-            let id = token st r.n id and q = integer st r.n scale in
-            let ok = Z.geq q Z.zero && Z.leq q (Z.of_int 9) in
-            if canonical_integer scale && not ok then fault st Bad_scale r.n;
-            (r.n, (id, if ok then Z.to_int q else 0))
-        | _ -> assert false)
-      s.s_measures
-  in
-  let loci =
-    List.map
-      (fun r ->
-        match r.f with
-        | _ :: id :: label :: help :: rest ->
-            let id = token st r.n id in
-            let label = text st r.n label in
-            let help = text st r.n ~may_be_empty:true help in
-            let hidden = rest <> [] in
-            if hidden && rest <> [ "HIDDEN" ] then fault st Bad_hidden r.n;
-            (r.n, { id; label; help; hidden })
-        | _ -> assert false)
-      s.s_loci
-  in
-  let roles =
-    List.map
-      (fun r ->
-        match r.f with
-        | [ _; l; name ] -> (
-            let l = token st r.n l in
-            match role_of name with
-            | Some role -> (r.n, (l, role))
-            | None ->
-                fault st Bad_role r.n;
-                (r.n, (l, Asset)))
-        | _ -> assert false)
-      s.s_roles
-  in
-  let txs =
-    List.map
-      (fun b ->
-        let n = b.head.n in
-        let id, day, memo =
-          match b.head.f with
-          | [ _; "-"; day ] ->
-              fault st Bad_token n;
-              ("-", date st n day, None)
-          | [ _; id; day ] -> (token st n id, date st n day, None)
-          | [ _; "-"; day; _; _ ] ->
-              fault st Bad_token n;
-              ("-", date st n day, None)
-          | [ _; id; day; "DESC"; m ] -> (token st n id, date st n day, Some (text st n m))
-          | [ _; id; day; _; _ ] ->
-              fault st Unknown_line n;
-              (token st n id, date st n day, None)
-          | _ -> assert false
-        in
-        let at =
-          ref
-            {
-              tx =
-                {
-                  id;
-                  day;
-                  memo;
-                  effects = [];
-                  reversal_of = None;
-                  original = None;
-                  merchant = None;
-                  exchange = None;
-                };
-              tx_n = n;
-              effect_ns = [];
-              reversal_n = 0;
-              original_n = 0;
-              exchange_n = 0;
-            }
-        in
-        List.iter
-          (fun r ->
-            let a = !at in
-            match r.f with
-            | "EFFECT" :: l :: m :: q :: key ->
-                let key =
-                  match key with [] -> None | [ k ] -> Some (token st r.n k) | _ -> assert false
-                in
-                let e =
-                  {
-                    locus = token st r.n l;
-                    measure = token st r.n m;
-                    amount = integer st r.n q;
-                    key;
-                  }
-                in
-                at := { a with effect_ns = a.effect_ns @ [ (r.n, e) ] }
-            | [ "REVERSAL-OF"; t ] ->
-                at :=
-                  {
-                    a with
-                    tx = { a.tx with reversal_of = Some (token st r.n t) };
-                    reversal_n = r.n;
-                  }
-            | [ "ORIGINAL"; m; q ] ->
-                let o = (token st r.n m, integer st r.n q) in
-                at := { a with tx = { a.tx with original = Some o }; original_n = r.n }
-            | [ "MERCHANT"; p ] ->
-                at := { a with tx = { a.tx with merchant = Some (Merchant (token st r.n p)) } }
-            | [ "NONMERCHANT" ] -> at := { a with tx = { a.tx with merchant = Some Nonmerchant } }
-            | [ "EXCHANGE"; x; y ] ->
-                let x = token st r.n x and y = token st r.n y in
-                at := { a with tx = { a.tx with exchange = Some (x, y) }; exchange_n = r.n }
-            | _ -> assert false)
-          b.inner;
-        let a = !at in
-        { a with tx = { a.tx with effects = List.map snd a.effect_ns } })
-      s.s_txs
-  in
-  let plans =
-    List.map
-      (fun b ->
-        let n = b.head.n in
-        let id, day, measure =
-          match b.head.f with
-          | [ _; id; day; m ] -> (token st n id, date st n day, token st n m)
-          | _ -> assert false
-        in
-        let changes = ref [] and ending = ref None and paid_n = ref 0 in
-        List.iter
-          (fun r ->
-            match r.f with
-            | [ "CHANGE"; l; q ] -> changes := (r.n, (token st r.n l, integer st r.n q)) :: !changes
-            | [ "PAID-BY"; t ] ->
-                ending := Some (Paid_by (token st r.n t));
-                paid_n := r.n
-            | [ "CANCELLED"; d ] -> ending := Some (Cancelled (date st r.n d))
-            | _ -> assert false)
-          b.inner;
-        let change_ns = List.rev !changes in
-        {
-          plan = { id; day; measure; changes = List.map snd change_ns; ending = !ending };
-          plan_n = n;
-          change_ns;
-          paid_n = !paid_n;
-        })
-      s.s_plans
-  in
-  let coordinate st r =
-    match r.f with _ :: l :: m :: _ -> (token st r.n l, token st r.n m) | _ -> assert false
-  in
-  let zero = List.map (fun r -> (r.n, coordinate st r)) s.s_zero in
-  let opening =
-    List.map
-      (fun r ->
-        match r.f with
-        | [ _; _; _; t ] -> (r.n, (coordinate st r, token st r.n t))
-        | _ -> assert false)
-      s.s_opening
-  in
-  let history =
-    List.map
-      (fun r ->
-        match r.f with
-        | [ _; _; _; d ] -> (r.n, (coordinate st r, date st r.n d))
-        | _ -> assert false)
-      s.s_history
-  in
-  let anchors =
-    List.map
-      (fun b ->
-        let last =
-          match b.head.f with
-          | [ _; "-" ] -> None
-          | [ _; t ] -> Some (token st b.head.n t)
-          | _ -> assert false
-        in
-        let also_ns =
-          List.filter_map
-            (fun r -> match r.f with [ "ALSO"; t ] -> Some (r.n, token st r.n t) | _ -> None)
-            b.inner
-        in
-        let assert_ns =
-          List.filter_map
-            (fun r ->
-              match r.f with
-              | [ "ASSERT"; l; m; q ] ->
-                  Some (r.n, ((token st r.n l, token st r.n m), integer st r.n q))
-              | _ -> None)
-            b.inner
-        in
-        {
-          anchor = { last; also = List.map snd also_ns; asserts = List.map snd assert_ns };
-          anchor_n = b.head.n;
-          also_ns;
-          assert_ns;
-        })
-      s.s_anchors
-  in
-  let items =
-    List.map
-      (fun r ->
-        match r.f with
-        | [ _; id; kind; when_; context ] ->
-            let id = token st r.n id in
-            let due =
-              match kind with
-              | "DUE_ON" when when_ = "-" ->
-                  fault st Bad_due r.n;
-                  No_due_date
-              | "DUE_ON" -> Due_on (date st r.n when_)
-              | "NO_DUE_DATE" | "DUE_UNDETERMINED" ->
-                  if when_ <> "-" then fault st Bad_due r.n;
-                  if kind = "NO_DUE_DATE" then No_due_date else Due_undetermined
-              | _ ->
-                  fault st Bad_due r.n;
-                  No_due_date
-            in
-            (r.n, { id; due; context = text st r.n context })
-        | _ -> assert false)
-      s.s_items
-  in
-  let closes =
-    List.map
-      (fun r ->
-        match r.f with
-        | [ _; id; day; kind ] ->
-            let item = token st r.n id and day = date st r.n day in
-            let kind =
-              match kind with
-              | "RESOLVED" -> Resolved
-              | "DROPPED" -> Dropped
-              | _ ->
-                  fault st Bad_close r.n;
-                  Resolved
-            in
-            (r.n, { item; day; kind })
-        | _ -> assert false)
-      s.s_closes
-  in
-  (measures, loci, roles, txs, plans, zero, opening, history, anchors, items, closes)
+  let measures_at = List.map (measure_line st) s.s_measures in
+  let loci_at = List.map (locus_line st) s.s_loci in
+  let roles_at = List.map (role_line st) s.s_roles in
+  let txs_at = List.map (tx_block st) s.s_txs in
+  let plans_at = List.map (plan_block st) s.s_plans in
+  let zero_at = List.map (fun r -> (r.n, coordinate st r)) s.s_zero in
+  let openings_at = List.map (opening_line st) s.s_opening in
+  let history_at = List.map (history_line st) s.s_history in
+  let anchors_at = List.map (anchor_block st) s.s_anchors in
+  let items_at = List.map (item_line st) s.s_items in
+  let closes_at = List.map (close_line st) s.s_closes in
+  {
+    measures_at;
+    loci_at;
+    roles_at;
+    txs_at;
+    plans_at;
+    zero_at;
+    openings_at;
+    history_at;
+    anchors_at;
+    items_at;
+    closes_at;
+  }
 
 (* ---- definitions and references ---- *)
 
@@ -757,8 +744,10 @@ let tx_rules st ~measure ~locus ~reversal a =
 
 (* Every line after the TX section. [find] gives a TX and its position in file order;
    [known] reports an unknown TX. *)
-let after_txs st ~measure ~locus ~known ~find (plans, zero, opening, history, anchors, items, closes)
-    =
+let after_txs st ~measure ~locus ~known ~find t =
+  let plans = t.plans_at and zero = t.zero_at and opening = t.openings_at in
+  let history = t.history_at and anchors = t.anchors_at in
+  let items = t.items_at and closes = t.closes_at in
   let plan_set = seen () and paid = seen () in
   List.iter
     (fun p ->
@@ -847,9 +836,9 @@ let after_txs st ~measure ~locus ~known ~find (plans, zero, opening, history, an
       once st closed c.item Duplicate_close n)
     closes
 
-let references st (measures, loci, roles, txs, plans, zero, opening, history, anchors, items, closes)
-    =
-  let measure, locus = definitions st measures loci roles in
+let references st t =
+  let measure, locus = definitions st t.measures_at t.loci_at t.roles_at in
+  let txs = t.txs_at in
   let by_id = Hashtbl.create (List.length txs) in
   List.iteri
     (fun i a ->
@@ -876,7 +865,7 @@ let references st (measures, loci, roles, txs, plans, zero, opening, history, an
             Hashtbl.replace ends target ();
             Some (snd (find target)))))
     txs;
-  after_txs st ~measure ~locus ~known ~find (plans, zero, opening, history, anchors, items, closes)
+  after_txs st ~measure ~locus ~known ~find t
 
 (* ---- reading ---- *)
 
@@ -919,19 +908,19 @@ let syntax data =
   close st;
   typed
 
-let value_of (measures, loci, roles, txs, plans, zero, opening, history, anchors, items, closes) =
+let value_of t =
   {
-    measures = List.map snd measures;
-    loci = List.map snd loci;
-    roles = List.map snd roles;
-    txs = List.map (fun a -> a.tx) txs;
-    plans = List.map (fun p -> p.plan) plans;
-    zero_origins = List.map snd zero;
-    openings = List.map snd opening;
-    history_from = List.map snd history;
-    anchors = List.map (fun a -> a.anchor) anchors;
-    items = List.map snd items;
-    closes = List.map snd closes;
+    measures = List.map snd t.measures_at;
+    loci = List.map snd t.loci_at;
+    roles = List.map snd t.roles_at;
+    txs = List.map (fun a -> a.tx) t.txs_at;
+    plans = List.map (fun p -> p.plan) t.plans_at;
+    zero_origins = List.map snd t.zero_at;
+    openings = List.map snd t.openings_at;
+    history_from = List.map snd t.history_at;
+    anchors = List.map (fun a -> a.anchor) t.anchors_at;
+    items = List.map snd t.items_at;
+    closes = List.map snd t.closes_at;
   }
 
 let of_string data =
@@ -1125,28 +1114,26 @@ let recount b =
         b tx.effects)
     b.index b
 
-(* [texts] gives each TX's printed lines, in file order. *)
+(* TX [tx], printed as [s], after the last one, its Effects counted. *)
+let append b (tx : tx) s =
+  count_tx 1 b.next tx
+    {
+      b with
+      index = Smap.add tx.id (b.next, tx) b.index;
+      reversed_by =
+        (match tx.reversal_of with
+        | Some x -> reverses tx.id x b.reversed_by
+        | None -> b.reversed_by);
+      printed = Imap.add b.next (tx.id, s) b.printed;
+      next = b.next + 1;
+      size = b.size + String.length s;
+    }
+
+(* The book of an admitted value; [texts] gives each TX's printed lines, in file
+   order. *)
 let book_of ?texts value =
-  let texts = ref (match texts with Some ts -> ts | None -> List.map tx_text value.txs) in
-  List.fold_left
-    (fun b (tx : tx) ->
-      let s = List.hd !texts in
-      texts := List.tl !texts;
-      {
-        b with
-        index = Smap.add tx.id (b.next, tx) b.index;
-        reversed_by =
-          (match tx.reversal_of with
-          | Some x -> reverses tx.id x b.reversed_by
-          | None -> b.reversed_by);
-        printed = Imap.add b.next (tx.id, s) b.printed;
-        next = b.next + 1;
-        size = b.size + String.length s;
-        totals =
-          List.fold_left
-            (fun m (e : posting) -> add_to (e.locus, e.measure) e.amount m)
-            b.totals tx.effects;
-      })
+  let texts = match texts with Some ts -> ts | None -> List.map tx_text value.txs in
+  let empty =
     {
       value;
       index = Smap.empty;
@@ -1159,8 +1146,8 @@ let book_of ?texts value =
       counted = Cmap.empty;
       since = Cmap.empty;
     }
-    value.txs
-  |> recount
+  in
+  recount (List.fold_left2 append empty value.txs texts)
 
 (* Each TX block of an admitted text, in file order. An admitted text is canonical, so
    these are the lines the TX prints to. *)
@@ -1193,21 +1180,8 @@ let print b =
 let apply (b, touched) = function
   | Add_tx tx ->
       if Smap.mem tx.id b.index then refuse Duplicate_tx 0;
-      let s = tx_text tx in
-      ( count_tx 1 b.next tx
-          {
-            b with
-            value = { b.value with txs = b.value.txs @ [ tx ] };
-            index = Smap.add tx.id (b.next, tx) b.index;
-            reversed_by =
-              (match tx.reversal_of with
-              | Some x -> reverses tx.id x b.reversed_by
-              | None -> b.reversed_by);
-            printed = Imap.add b.next (tx.id, s) b.printed;
-            next = b.next + 1;
-            size = b.size + String.length s;
-          },
-        tx.id :: touched )
+      let b = { b with value = { b.value with txs = b.value.txs @ [ tx ] } } in
+      (append b tx (tx_text tx), tx.id :: touched)
   | Replace_tx tx ->
       let i, old =
         match Smap.find_opt tx.id b.index with Some found -> found | None -> refuse Unknown_tx 0
@@ -1284,13 +1258,10 @@ let admit ~before b touched =
     print_head text v;
     List.iter (print_tx text) changed;
     print_tail text v;
-    let ((measures, loci, roles, txs, plans, zero, opening, history, anchors, items, closes) as
-         typed) =
-      syntax (Buffer.contents text)
-    in
+    let typed = syntax (Buffer.contents text) in
     if value_of typed <> { v with txs = changed } then raise Not_canonical;
     let st = stage () in
-    let measure, locus = definitions st measures loci roles in
+    let measure, locus = definitions st typed.measures_at typed.loci_at typed.roles_at in
     let find id = Smap.find id b.index in
     let known n id =
       if Smap.mem id b.index then true
@@ -1311,7 +1282,7 @@ let admit ~before b touched =
         if x.reversal_of <> None || other then fault st Reversal_reused n;
         Some x
     in
-    List.iter (tx_rules st ~measure ~locus ~reversal) txs;
+    List.iter (tx_rules st ~measure ~locus ~reversal) typed.txs_at;
     let partners =
       List.filter_map
         (fun (tx : tx) ->
@@ -1326,7 +1297,7 @@ let admit ~before b touched =
       |> List.concat
     in
     List.iter (tx_rules st ~measure ~locus ~reversal) partners;
-    after_txs st ~measure ~locus ~known ~find (plans, zero, opening, history, anchors, items, closes);
+    after_txs st ~measure ~locus ~known ~find typed;
     close st
 
 let change b changes =

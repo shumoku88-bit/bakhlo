@@ -8,8 +8,9 @@
 
 ## 不具合
 
-- CIのLinux PTYの検査が一度だけ落ちた：`f42232f`の1回目に、Ctrl-Qのあと`FAIL: TUI exited with code 1`。
-  同じコミットのやり直しとmacOSでの3回は通る。もう一度落ちたら、そのログで原因を探す（検証記録の`f42232f`）。
+- CIのLinux PTYの検査がときどき落ちる：`f42232f`と`7b4c04e`の1回目に`FAIL: TUI exited with code 1`。
+  どちらもやり直しで通る。ログにはその1行しか出ない（`tools/ci-tui-pty`は`log_user 0`）ので、
+  原因はまだ探せていない。案：落ちたときに、それまでの画面の出力を末尾だけ出すようにする。
 
 ## 次
 
@@ -27,7 +28,6 @@
 変わるときは先に聞く。コミットの件名は`Finish <path>`、済んだら行を消す。
 済んだもの：`household/amount.ml`（`53255fd`）と`Finish`の件名のコミット。内側（household）から外側（tui）へ、小さいものから。
 
-- `book_txt/book_txt.ml(i)`（1,576行）
 - `store/book_file.ml(i)`（403行）
 - `cli/`の小さいもの：`width`、`locus_roles`、`balance_view_data`、`config`、`amount_refusal`
   （前から出ない`"invalid-integer"`を消す）、`book_display`、`attention_data`、`draft`

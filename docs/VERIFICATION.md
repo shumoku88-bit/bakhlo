@@ -11,6 +11,28 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish book_txt/book_txt.ml (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); the 64 common-format
+  samples and `book_txt_tests` pass.
+- A throwaway program (not committed) ran the old and new Book_txt on 48,000 texts: random
+  books, two in three of them broken at one to three places (fields replaced, often two
+  on one line; lines deleted, doubled, swapped, blanked, given CR, a bad byte or a tab;
+  other kinds of line; no final newline; text after END). It compared `of_string` (value,
+  or reason and line), `to_string`, `balance`, `read`, `print`, `value`, `position`,
+  `id_at` and `quantity`, and then 69,963 random `change` lists on the 12,672 books that
+  read: 2,413,837 answers, 0 differences. Every reason code came up. Reading a TX's ID
+  before its date (which decides the reason when a line has two faults) gave 12
+  differences on the first 6,000 texts.
+- Timing on the startup probe's 109,500-entry book, medians (ms, old against new):
+  `read` 889.7 against 891.5 and `of_string` 676.3 against 669.6 (of seven); `print` 26.0
+  against 24.7, `Set_anchors` 26.1 against 25.3 (of nine). A change adding one TX: 4.51
+  against 5.11 (+13%) in the first run, then 4.82, 4.86, 4.91 against 4.78, 4.82, 5.13 in
+  three more (-0.9%, -0.7%, +4.5%): noise.
+- CI for `7b4c04e` (run 47534117140): the first attempt failed in the Linux PTY lane with
+  only `FAIL: TUI exited with code 1` in the log (the script prints nothing else); the
+  failed job run again passed. The second time after `f42232f`.
+
 ## Finish household/bakhlo_household.ml (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0). Only the order of the
