@@ -82,14 +82,14 @@ let day_before day =
 let coordinate_of ~measure locus : (Book.coordinate, missing_support) result =
   if locus = "" || measure = "" then Error Empty_cell else Ok { locus; measure }
 
-(* Start or end balance for one coordinate through the shared support rule. *)
+(* The balance at the end of a day, through the shared support rule. With no
+   day (the window starts on 0001-01-01) no history reaches back that far. *)
 let balance_at ~book ~measure ~coordinate ~day =
   match day with
-  | None -> Error "invalid boundary"
-  | Some day -> (
-      match Book.pool_at_end_of_day book ~measure ~pool:[ coordinate ] ~day with
-      | Ok value -> Ok value
-      | Error code -> Error (code_of_refusal code))
+  | None -> Error "history-precedes-bounded-start"
+  | Some day ->
+      Result.map_error code_of_refusal
+        (Book.pool_at_end_of_day book ~measure ~pool:[ coordinate ] ~day)
 
 (* An opening entry fixes the coordinate from its own date: the recorded Effects
    from there on are then exact, exactly like a bounded start. *)
@@ -121,245 +121,178 @@ let message = function
   | Mixed_measures -> "Stock–Flow selected balances span multiple measures."
   | Duplicate_selection -> "Stock–Flow selected coordinates contain duplicates."
 
+let ( let* ) = Result.bind
+let check ok refusal = if ok then Ok () else Error refusal
+let known = function Ok value -> Some value | Error _ -> None
+
+let total pick rows =
+  List.fold_left (fun t row -> match pick row with Some v -> Z.add t v | None -> t) Z.zero rows
+
+(* What one entry did to each pooled Locus: the net of its rows there. *)
+let nets ~measure ~pooled (entry : Book.entry) =
+  let add nets (p : Book.posting) =
+    if p.measure <> measure || not (pooled p.locus) then nets
+    else
+      let before = Option.value ~default:Z.zero (List.assoc_opt p.locus nets) in
+      (p.locus, Z.add before p.amount) :: List.remove_assoc p.locus nets
+  in
+  List.fold_left add [] entry.effects
+
 let compute book ~measure ~tracked_coords ~liability_coords ~start ~stop =
-  if (not (Day.is_valid start)) || not (Day.is_valid stop) then Error Bad_day
-  else if String.compare start stop >= 0 then Error Empty_window
-  else if tracked_coords = [] then Error No_selection
-  else if List.exists (fun (_, m) -> m <> measure) tracked_coords then Error Mixed_measures
-  else if List.length (List.sort_uniq compare tracked_coords) <> List.length tracked_coords then
-    Error Duplicate_selection
-  else
-    let pool =
-      List.fold_left
-        (fun acc ((_, coordinate_measure) as item) ->
-          if coordinate_measure <> measure || List.mem item acc then acc else acc @ [ item ])
-        []
-        (tracked_coords @ liability_coords)
+  let* () = check (Day.is_valid start && Day.is_valid stop) Bad_day in
+  let* () = check (start < stop) Empty_window in
+  let* () = check (tracked_coords <> []) No_selection in
+  let* () = check (List.for_all (fun (_, m) -> m = measure) tracked_coords) Mixed_measures in
+  let* () =
+    check
+      (List.length (List.sort_uniq compare tracked_coords) = List.length tracked_coords)
+      Duplicate_selection
+  in
+  (* The tracked cells, then the liabilities, each once, in this Measure. *)
+  let pool =
+    List.fold_left
+      (fun pool ((_, m) as cell) ->
+        if m <> measure || List.mem cell pool then pool else cell :: pool)
+      []
+      (tracked_coords @ liability_coords)
+    |> List.rev
+  in
+  let pooled locus = List.mem_assoc locus pool in
+  (* Every opening entry sets balances, so the whole entry is never a flow of
+     the window that contains it: neither the opening coordinate's row nor its
+     counterpart's. Only openings of this Measure count. *)
+  let openings = Hashtbl.create 8 in
+  List.iter
+    (fun ((_, m), tx) -> if m = measure then Hashtbl.replace openings tx ())
+    (Book.openings book);
+  (* One walk over the book: each pooled Locus's dated nets (to reconstruct a
+     boundary from today's balance), its flows inside the window, and the
+     opening entries the window leaves out. *)
+  let dated = Hashtbl.create 16 and flows = Hashtbl.create 16 in
+  let excluded = ref [] and touched_by_excluded = Hashtbl.create 4 in
+  let walk (entry : Book.entry) =
+    let nets = nets ~measure ~pooled entry in
+    let push (locus, q) =
+      Hashtbl.replace dated locus
+        ((entry.day, q) :: Option.value ~default:[] (Hashtbl.find_opt dated locus))
     in
-    let start_day = day_before start in
-    let end_day = day_before stop in
-    let activities = Hashtbl.create (List.length pool) in
-    List.iter (fun (locus, _) -> Hashtbl.add activities locus (Z.zero, Z.zero)) pool;
-    (* Every opening entry sets balances, so the whole entry is never a flow of
-       the window that contains it: neither the opening coordinate's posting nor
-       its counterpart's. The exclusion is keyed by (Measure, entry): an opening
-       of another Measure never removes this Measure's flows. *)
-    let opening_entries = Hashtbl.create 8 in
-    List.iter
-      (fun ((_, m), tx) -> if m = measure then Hashtbl.replace opening_entries tx ())
-      (Book.openings book);
-    (* The opening entries that the window excludes, named in the note, and the
-       rows whose Start and End still carry their effect. *)
-    let excluded_openings = ref [] in
-    let excluded_loci = Hashtbl.create (List.length pool) in
-    (* Every recorded Effect of a pooled Locus with its day, so a boundary can be
-       reconstructed from Core's exact current quantity. *)
-    let dated = Hashtbl.create (List.length pool) in
-    let cells = Hashtbl.create (List.length pool) in
-    let rec scan = function
-      | [] -> ()
-      | (entry : Book.entry) :: rest ->
-          Hashtbl.clear cells;
-          List.iter
-            (fun (posting : Book.posting) ->
-              let locus = posting.locus in
-              if posting.measure = measure && Hashtbl.mem activities locus then
-                let prior = Option.value ~default:Z.zero (Hashtbl.find_opt cells locus) in
-                Hashtbl.replace cells locus (Z.add prior posting.amount))
-            entry.effects;
-          begin
-            Hashtbl.iter
-              (fun locus quantity ->
-                let previous = Option.value ~default:[] (Hashtbl.find_opt dated locus) in
-                Hashtbl.replace dated locus ((entry.day, quantity) :: previous))
-              cells;
-            if entry.day >= start && entry.day < stop then
-              if Hashtbl.mem opening_entries entry.id then
-                (* An opening entry sets the balances: it is not a flow, on
-                   either side. The rows it touches keep its effect in Start
-                   and End, so their Net stays unknown. *)
-                begin if Hashtbl.length cells > 0 then begin
-                  excluded_openings := (entry.id, entry.day) :: !excluded_openings;
-                  Hashtbl.iter (fun locus _ -> Hashtbl.replace excluded_loci locus ()) cells
-                end
-                end
-              else
-                Hashtbl.iter
-                  (fun locus quantity ->
-                    let positive, negative = Hashtbl.find activities locus in
-                    let positive =
-                      if Z.sign quantity > 0 then Z.add positive quantity else positive
-                    in
-                    let negative =
-                      if Z.sign quantity < 0 then Z.add negative quantity else negative
-                    in
-                    Hashtbl.replace activities locus (positive, negative))
-                  cells;
-            scan rest
-          end
+    let flow (locus, q) =
+      let ins, outs = Option.value ~default:(Z.zero, Z.zero) (Hashtbl.find_opt flows locus) in
+      Hashtbl.replace flows locus (Z.add ins (Z.max Z.zero q), Z.add outs (Z.min Z.zero q))
     in
-    (* The recorded Effects of one Locus dated on or after a boundary day. *)
-    let recorded_on_or_after locus day =
-      List.fold_left
-        (fun total (entry_day, quantity) ->
-          if entry_day >= day then Z.add total quantity else total)
-        Z.zero
-        (Option.value ~default:[] (Hashtbl.find_opt dated locus))
+    List.iter push nets;
+    if start <= entry.day && entry.day < stop then
+      if not (Hashtbl.mem openings entry.id) then List.iter flow nets
+      else if nets <> [] then begin
+        excluded := (entry.id, entry.day) :: !excluded;
+        List.iter (fun (locus, _) -> Hashtbl.replace touched_by_excluded locus ()) nets
+      end
+  in
+  List.iter walk (Book.entries book);
+  let recorded_on_or_after locus day =
+    total
+      (fun (d, q) -> if d >= day then Some q else None)
+      (Option.value ~default:[] (Hashtbl.find_opt dated locus))
+  in
+  let current locus =
+    Option.map (fun (q : Book.T.quantity) -> q.amount) (Book.quantity book ~locus ~measure)
+  in
+  let start_day = day_before start and end_day = day_before stop in
+  (* Each Locus's support and its two boundary balances, each known or not. *)
+  let classify locus =
+    match coordinate_of ~measure locus with
+    | Error why -> (Unsupported why, None, None)
+    | Ok coordinate -> (
+        let at day = balance_at ~book ~measure ~coordinate ~day in
+        match
+          ( Book.has_zero_origin book ~locus ~measure,
+            Book.bounded_history_start book ~locus ~measure )
+        with
+        | true, Some _ ->
+            (* Book refuses this pair on read (support-overlap), so it is kept
+               only as a named code, never guessed. *)
+            (Unsupported (History_refused "history-support-conflict"), None, None)
+        | true, None ->
+            (* No Effect can precede the first calendar day, so a window that
+               starts before all history starts at exactly zero. *)
+            let start =
+              match start_day with None -> Some Z.zero | Some _ -> known (at start_day)
+            in
+            (Zero_origin, start, known (at end_day))
+        | false, Some first_day -> (
+            match at start_day with
+            | Error "history-precedes-bounded-start" ->
+                (Before_start first_day, None, known (at end_day))
+            | Error code -> (Unsupported (History_refused code), None, None)
+            | Ok value -> (Bounded first_day, Some value, known (at end_day)))
+        | false, None -> (
+            match opening_day ~book ~coordinate with
+            | Some opening ->
+                (* The balance at a boundary is today's exact quantity minus the
+                   recorded Effects dated on or after it, exact only after the
+                   opening entry's own day. *)
+                let boundary day =
+                  match current locus with
+                  | Some q when day > opening -> Some (Z.sub q (recorded_on_or_after locus day))
+                  | _ -> None
+                in
+                let support =
+                  if start > opening then Opening opening
+                  else if start = opening then Opening_on opening
+                  else if opening < stop then Opening_inside opening
+                  else Opening_after opening
+                in
+                (support, boundary start, boundary stop)
+            | None when observation_exact ~book ~coordinate -> (Observation_undated, None, None)
+            | None -> (Unsupported No_support, None, None)))
+  in
+  (* Net is the motion between the two boundaries: unknown when either is, or
+     when an excluded opening entry still sits in both. *)
+  let activity (locus, _) =
+    let support, start_balance, end_balance = classify locus in
+    let increases, decreases =
+      Option.value ~default:(Z.zero, Z.zero) (Hashtbl.find_opt flows locus)
     in
-    scan (Book.entries book);
-    Ok
-      (let classify (locus, _) =
-         let positive, negative = Hashtbl.find activities locus in
-         let current_balance =
-           Option.map (fun (q : Book.T.quantity) -> q.amount) (Book.quantity book ~locus ~measure)
-         in
-         let base support start_balance end_balance =
-           (* The Net cell is the balance motion between the two boundaries: it
-               stays unknown when a boundary is unknown, and when an excluded
-               opening entry still sits in Start and End. *)
-           let net_change =
-             match (start_balance, end_balance) with
-             | Some start, Some stop when not (Hashtbl.mem excluded_loci locus) ->
-                 Some (Z.sub stop start)
-             | _ -> None
-           in
-           {
-             locus;
-             support;
-             start_balance;
-             increases = positive;
-             decreases = negative;
-             net_change;
-             end_balance;
-             current_balance;
-           }
-         in
-         let zero = Book.has_zero_origin book ~locus ~measure in
-         let bounded = Book.bounded_history_start book ~locus ~measure in
-         match coordinate_of ~measure locus with
-         | Error why -> base (Unsupported why) None None
-         | Ok coordinate -> (
-             match (zero, bounded) with
-             | true, Some _ ->
-                 (* Book refuses this pair on read (support-overlap), so it is kept
-                    only as a named code, never guessed. *)
-                 base (Unsupported (History_refused "history-support-conflict")) None None
-             | true, None ->
-                 (* Zero-origin: no Effect can precede the first calendar day, so a
-                     window that starts before all history starts at exactly zero. *)
-                 let start_result =
-                   match start_day with
-                   | None -> Ok Z.zero
-                   | Some day -> balance_at ~book ~measure ~coordinate ~day:(Some day)
-                 in
-                 let end_result = balance_at ~book ~measure ~coordinate ~day:end_day in
-                 base Zero_origin
-                   (match start_result with Ok value -> Some value | Error _ -> None)
-                   (match end_result with Ok value -> Some value | Error _ -> None)
-             | false, None -> (
-                 (* An opening entry or an observation makes the coordinate exact
-                     without zero-origin/bounded history. *)
-                 match opening_day ~book ~coordinate with
-                 | Some opening ->
-                     (* The balance at a boundary day d is Core's exact current
-                         quantity minus the recorded Effects dated on or after d.
-                         It is exact only from the opening entry's own day, so a
-                         window starting on that day has an unknown start. *)
-                     let boundary day =
-                       match current_balance with
-                       | None -> None
-                       | Some quantity ->
-                           if day <= opening then None
-                           else Some (Z.sub quantity (recorded_on_or_after locus day))
-                     in
-                     (* A window that contains the opening entry has no flow for
-                         it: the opening posting sets the balance. *)
-                     let contains_opening = start <= opening && opening < stop in
-                     let support =
-                       if start > opening then Opening opening
-                       else if start = opening then Opening_on opening
-                       else if contains_opening then Opening_inside opening
-                       else Opening_after opening
-                     in
-                     base support (boundary start) (boundary stop)
-                 | None ->
-                     if observation_exact ~book ~coordinate then base Observation_undated None None
-                     else base (Unsupported No_support) None None)
-             | false, Some first_day -> (
-                 let start_result =
-                   match start_day with
-                   | None -> Error "history-precedes-bounded-start"
-                   | Some day -> balance_at ~book ~measure ~coordinate ~day:(Some day)
-                 in
-                 let end_result = balance_at ~book ~measure ~coordinate ~day:end_day in
-                 let support =
-                   match start_result with
-                   | Error "history-precedes-bounded-start" -> Before_start first_day
-                   | Error code -> Unsupported (History_refused code)
-                   | Ok _ -> Bounded first_day
-                 in
-                 match support with
-                 | Unsupported _ -> base support None None
-                 | Zero_origin | Bounded _ | Before_start _ | Opening _ | Opening_after _
-                 | Opening_on _ | Opening_inside _ | Observation_undated ->
-                     base support
-                       (match start_result with Ok value -> Some value | Error _ -> None)
-                       (match end_result with Ok value -> Some value | Error _ -> None)))
-       in
-       let coordinates = List.map classify pool in
-       let supported =
-         List.filter
-           (fun (c : coordinate_activity) ->
-             match c.support with Unsupported _ -> false | _ -> true)
-           coordinates
-       in
-       let unsupported =
-         List.filter_map
-           (fun (c : coordinate_activity) ->
-             match c.support with Unsupported reason -> Some (c.locus, reason) | _ -> None)
-           coordinates
-       in
-       let sum_known pick =
-         List.fold_left
-           (fun total (c : coordinate_activity) ->
-             match pick c with Some value -> Z.add total value | None -> total)
-           Z.zero supported
-       in
-       let increases_across_events =
-         List.fold_left (fun total c -> Z.add total c.increases) Z.zero supported
-       in
-       let decreases_across_events =
-         List.fold_left (fun total c -> Z.add total c.decreases) Z.zero supported
-       in
-       let unknown_starts =
-         List.fold_left
-           (fun total (c : coordinate_activity) ->
-             match c.start_balance with Some _ -> total | None -> total + 1)
-           0 supported
-       in
-       let liabilities =
-         List.filter
-           (fun (c : coordinate_activity) -> List.mem_assoc c.locus liability_coords)
-           coordinates
-       in
-       {
-         start_day = start;
-         end_exclusive = stop;
-         measure;
-         reconstructed_start = sum_known (fun c -> c.start_balance);
-         reconstructed_end = sum_known (fun c -> c.end_balance);
-         unknown_starts;
-         increases_across_events;
-         decreases_across_events;
-         net_change =
-           (* The motion is unknown when an opening entry was left out of the
-               flows: Start and End still carry it. *)
-           (if !excluded_openings = [] then
-              Some (Z.add increases_across_events decreases_across_events)
-            else None);
-         current_tracked = sum_known (fun c -> c.current_balance);
-         coordinates = supported;
-         liabilities;
-         unsupported;
-         excluded_openings = List.sort compare !excluded_openings;
-       })
+    let net_change =
+      match (start_balance, end_balance) with
+      | Some a, Some b when not (Hashtbl.mem touched_by_excluded locus) -> Some (Z.sub b a)
+      | _ -> None
+    in
+    {
+      locus;
+      support;
+      start_balance;
+      increases;
+      decreases;
+      net_change;
+      end_balance;
+      current_balance = current locus;
+    }
+  in
+  let coordinates = List.map activity pool in
+  let reason (c : coordinate_activity) =
+    match c.support with Unsupported why -> Some why | _ -> None
+  in
+  let supported = List.filter (fun c -> reason c = None) coordinates in
+  let increases = total (fun c -> Some c.increases) supported
+  and decreases = total (fun c -> Some c.decreases) supported in
+  Ok
+    {
+      start_day = start;
+      end_exclusive = stop;
+      measure;
+      reconstructed_start = total (fun c -> c.start_balance) supported;
+      reconstructed_end = total (fun c -> c.end_balance) supported;
+      unknown_starts = List.length (List.filter (fun c -> c.start_balance = None) supported);
+      increases_across_events = increases;
+      decreases_across_events = decreases;
+      (* Unknown when an opening entry was left out of the flows: Start and End
+         still carry it. *)
+      net_change = (if !excluded = [] then Some (Z.add increases decreases) else None);
+      current_tracked = total (fun c -> c.current_balance) supported;
+      coordinates = supported;
+      liabilities = List.filter (fun c -> List.mem_assoc c.locus liability_coords) coordinates;
+      unsupported =
+        List.filter_map (fun c -> Option.map (fun why -> (c.locus, why)) (reason c)) coordinates;
+      excluded_openings = List.sort compare !excluded;
+    }

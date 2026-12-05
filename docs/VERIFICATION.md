@@ -11,6 +11,21 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/stock_flow.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); the `[STOCK-FLOW]` answers
+  pass.
+- A throwaway program (not committed) ran the old and new `compute` over a stub Book whose
+  balances, zero-origin, bounded starts, opening entries and current quantities are drawn
+  at random (with refusals among the balances), with the real Day: 40,000 questions
+  (invalid, empty and 0001-01-01 windows, mixed and duplicate selections, empty Loci),
+  6,043 of them reports, 0 differences. Every support (zero-origin, bounded, before the
+  bounded start, the four opening cases, observation, unsupported) and an excluded
+  opening entry came up.
+- Timing, 109,500 entries, three tracked cells and one liability, median of nine: 72.3 ms
+  (old) against 58.4 ms (new).
+- CI for `c7901fd` and `94a5381` passed.
+
 ## Finish household/trend.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0); the `[TREND]` and
