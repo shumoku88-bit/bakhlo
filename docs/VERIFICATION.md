@@ -11,6 +11,20 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/trend.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); the `[TREND]` and
+  `[TREND-DEFAULT]` answers pass.
+- A throwaway program (not committed) ran the old and new Trend over a stub Book with the
+  real Period and Day: 20,000 random books of up to 59 entries, for `catalog`,
+  `initial_series`, `history_start` and `project` with every grain and scope, seven
+  observation days (invalid and 9999-12-31 included), five preset texts (none, monthly
+  cycles, an ambiguous pair, a bad one) and valid or invalid selections: 80,000 answers,
+  5,998 of them charts, 0 differences.
+- Timing on 109,500 entries, median of seven (ms, old against new): `project` by day over
+  the whole history 29.6 against 34.6, by cycle 29.3 against 31.7; `initial_series` 32.2
+  against 26.3.
+
 ## One role lookup in Book (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0). The two copies moved
