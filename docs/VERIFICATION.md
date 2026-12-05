@@ -11,6 +11,21 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/multicurrency_spend.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); the `[MULTICURRENCY]`
+  answers pass.
+- A throwaway program (not committed) ran the old and new `compute`, `code` and `message`
+  over a stub Book: 20,000 random books of up to 39 entries (exchanges with and without a
+  fee row, original amounts on ordinary and exchange entries, Loci without a role, one
+  listed twice) and windows from six days, invalid ones included: 0 differences.
+- Timing, 109,500 entries all inside a three-month window, median of nine: 216.2 ms (old)
+  against 266.1 ms (new). The new one walks the entries once per family instead of once
+  in all; a Map for roles and pattern matches instead of `=` did not change it (209.9
+  against 269.7, 218.2 against 276.4 ms). Kept for readability; the household's book is
+  about a hundredth of that size.
+- CI for `4615f78`, `f6bf18f` and `1b3c346` passed.
+
 ## Finish household/record.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0); the `test/records` answers
