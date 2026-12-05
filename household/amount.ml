@@ -24,33 +24,6 @@ let format ~decimals n =
     let sign = if Z.sign n < 0 then "-" else "" in
     sign ^ Z.to_string whole ^ "." ^ zeros ^ fraction
 
-(* Full-width text from the Japanese input method, such as "１，２００" or
-   "５００×２", becomes plain. Other text stays, to be refused, not dropped. *)
-let familiar =
-  [ "０", "0"; "１", "1"; "２", "2"; "３", "3"; "４", "4";
-    "５", "5"; "６", "6"; "７", "7"; "８", "8"; "９", "9";
-    "，", ","; "．", "."; "＋", "+"; "－", "-"; "＊", "*"; "／", "/";
-    "×", "*"; "÷", "/"; "（", "("; "）", ")"; "　", " " ]
-[@@ocamlformat "disable"]
-
-let plain text =
-  let out = Buffer.create (String.length text) in
-  let at i (wide, _) =
-    i + String.length wide <= String.length text && String.sub text i (String.length wide) = wide
-  in
-  let rec go i =
-    if i < String.length text then
-      match List.find_opt (at i) familiar with
-      | Some (wide, narrow) ->
-          Buffer.add_string out narrow;
-          go (i + String.length wide)
-      | None ->
-          Buffer.add_char out text.[i];
-          go (i + 1)
-  in
-  go 0;
-  Buffer.contents out
-
 (* "1,234.50" is 1234.50, written with 2 places. Commas stand every three
    digits: "12,34" is refused, as it may be a typing mistake. *)
 let is_digit c = '0' <= c && c <= '9'
@@ -154,7 +127,7 @@ let units ~decimals value =
 
 (* A payment is more than zero, and may be arithmetic. *)
 let parse_positive ~decimals text =
-  let text = plain text in
+  let text = Fullwidth.plain text in
   let* value =
     if String.exists (fun c -> String.contains symbols c) text then calculate text
     else written ~decimals text
@@ -164,7 +137,7 @@ let parse_positive ~decimals text =
 (* A balance that was seen may be zero or negative, never arithmetic:
    "-1.23" is -123 at scale 2. Its sign is the plain "-" or "+". *)
 let parse_signed ~decimals text =
-  let read s = written ~decimals (plain s) in
+  let read s = written ~decimals (Fullwidth.plain s) in
   let after_sign s = String.sub s 1 (String.length s - 1) in
   let* value =
     match String.trim text with

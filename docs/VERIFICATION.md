@@ -11,12 +11,27 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/day.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); privacy-scan checked
+  5 files with no match.
+- A throwaway program (not committed) ran the old and new Day on 400,000 random
+  date-like inputs (full-width, mixed or doubled separators, short and long parts,
+  leap days, years 0000 and 9999, shifts of ±1,000 days, ±120,000 and ±15 months,
+  ±10,000 years), five edge shifts and `index` of four days in every year
+  0001–9999: `normalize`, `parts`, `index`, `weekday` and the three shifts gave the
+  same answer every time (0 differences). The same run gave 0 differences for
+  Amount through `Fullwidth` on 200,000 inputs.
+- Each example in the new comments was run by hand and gives what it says.
+
 ## Finish household/amount.mli (2026-12-05)
 
 - Comments only; the signatures are unchanged. `./tools/check` and
   `./tools/format --check` passed (exit 0). The new comments' examples are
   `test/amounts` answers, except two run by hand in a throwaway program: `format` at
   scale 2 gives `12.50` for 1250, and `parse_positive` at scale 0 gives 1200 for `１，２００`.
+- CI for `b62d6c3` passed, the Linux PTY lane included
+  ([run 47522528601](https://github.com/shumoku88-bit/bakhlo/actions/runs/47522528601)).
 
 ## Amount rewritten plainly (2026-12-05)
 
