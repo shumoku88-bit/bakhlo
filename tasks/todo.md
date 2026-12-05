@@ -19,6 +19,36 @@
 - 認められたMeasure・Locusの型（2026-10-28に設計で止めた）：再開はGitの
   `5b48008:docs/ADMITTED_TYPES_STUDY.ja.md`から。
 
+## 仕上げ（AGENTS.mdの2026-12-05の決定）
+
+1ファイル（`.ml`と`.mli`の組）ずつ、`household/amount.ml`の形へ。書き直しは moko が読んでからコミットし、
+動きは変えない（前後の版を同じ入力で比べる）。コミットの件名は`Finish <path>`、済んだら行を消す。
+済んだもの：`household/amount.ml`（`53255fd`）。内側（household）から外側（tui）へ、小さいものから。
+
+- `household/amount.mli`
+- `household/day.ml(i)`（185行）
+- `household/schedule.ml(i)`（114行）
+- `household/transactions_flow.ml(i)`（79行）
+- `household/query.ml(i)`（176行）
+- `household/income_expense.ml(i)`（149行）
+- `household/liquidity.ml(i)`（183行）
+- `household/period.ml(i)`（255行）
+- `household/record.ml(i)`（305行）
+- `household/multicurrency_spend.ml(i)`（312行）
+- `household/trend.ml(i)`（410行）
+- `household/stock_flow.ml(i)`（452行）
+- `household/book.ml(i)`（1,100行）
+- `household/bakhlo_household.ml(i)`（52行）
+- `book_txt/book_txt.ml(i)`（1,576行）
+- `store/book_file.ml(i)`（403行）
+- `cli/`の小さいもの：`width`、`locus_roles`、`balance_view_data`、`config`、`amount_refusal`
+  （前から出ない`"invalid-integer"`を消す）、`book_display`、`attention_data`、`draft`
+- `cli/command_line.ml(i)`（156行）、`cli/scheduled_coverage.ml(i)`（284行）、`cli/pace.ml(i)`（351行）
+- `cli/line_commands.ml(i)`（1,860行）
+- テスト：`test/`、`cli/test/`（4,824行）
+- `tui/`（41,959行）：着いたら層ごとに分けてここへ並べる。`kit`（1,525）→`book`（647）→`protocol`（327）→
+  `screens`（21,620）→`shell`（6,404）→`app`（942）、`scenarios`（10,494）
+
 ## きっかけを待つ
 
 - 起動：遅く感じたら、捨ててよいsnapshotから。古い年の遅延読み込みは必要なときだけ。
