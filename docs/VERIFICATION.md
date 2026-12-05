@@ -11,6 +11,18 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/record.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); the `test/records` answers
+  pass.
+- A throwaway program (not committed) ran the old and new Record over a stub Book (amounts
+  through Amount, `put_entry` and `put_plan` refusing one day): 60,000 random books and
+  forms through `open_edit`, `open_plan`, `form` (keys kept or dropped while editing),
+  `split_sign`, `build_transaction` in every mode (memo kept, cleared or changed; original
+  amounts in known and unknown Measures), `build_plan`, `refund` and `exchange`: 509,677
+  answers, 0 differences. Not timed: each runs once per thing the household records.
+- CI for `efd7957` passed.
+
 ## Finish household/period.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0); the `test/periods` answers

@@ -1,111 +1,111 @@
-(* A Record is a single-Measure form, not another book admission engine.
-   Keep row order and keys; Book.put_entry still decides what may be saved. *)
-module B = Book
+(* The Record form: what the household types for one record or plan, before
+   Book decides whether it may be saved.
+
+   A form has one Measure and rows of a Locus, a direction and an amount as
+   typed. Rows keep their order and keys; a Movement of rice bought with cash
+   reads
+
+     jpy   food   +   1,280
+           cash   -   1,280
+
+   Nothing here admits a record a second way: Book.put_entry and Book.put_plan
+   still decide. *)
 
 type row = { key : string option; locus : string; negative : bool; amount : string }
 type t = { measure : string; rows : row list }
 
 let ( let* ) = Result.bind
+let check ok error = if ok then Ok () else Error error
+let optional text = if text = "" then None else Some text
 
-(* The form shows each Effect as a sign and a magnitude in the Measure's decimals. *)
-let rows_of book measure (effects : B.posting list) =
-  {
-    measure;
-    rows =
-      List.map
-        (fun (p : B.posting) ->
-          {
-            key = p.key;
-            locus = p.locus;
-            negative = Z.sign p.amount < 0;
-            amount = B.format book measure (Z.abs p.amount);
-          })
-        effects;
-  }
+(* The first refusal, or every answer. *)
+let rec all f = function
+  | [] -> Ok []
+  | x :: rest ->
+      let* y = f x in
+      let* ys = all f rest in
+      Ok (y :: ys)
+
+(* Row refusals name their row: "row-2: amount-precision". *)
+let numbered f rows =
+  all
+    (fun (n, row) -> Result.map_error (Printf.sprintf "row-%d: %s" n) (f row))
+    (List.mapi (fun i row -> (i + 1, row)) rows)
+
+let refunded book id =
+  List.exists (fun (e : Book.entry) -> e.reversal_of = Some id) (Book.entries book)
+
+(* Opening a form: each Effect as a direction and a magnitude in the Measure's
+   decimals. *)
+let rows_of book measure (effects : Book.posting list) =
+  let row (p : Book.posting) =
+    {
+      key = p.key;
+      locus = p.locus;
+      negative = Z.sign p.amount < 0;
+      amount = Book.format book measure (Z.abs p.amount);
+    }
+  in
+  { measure; rows = List.map row effects }
 
 (* An admitted book has no empty, zero or unbalanced Movement and no undeclared
    Measure, so only links and a second Measure keep an entry out of the form. *)
-let open_edit ~book (e : B.entry) =
-  if
-    e.exchange <> None || e.reversal_of <> None
-    || List.exists (fun (row : B.entry) -> row.reversal_of = Some e.id) (B.entries book)
-  then Error "linked-entry"
+let open_edit ~book (e : Book.entry) =
+  if e.exchange <> None || e.reversal_of <> None || refunded book e.id then Error "linked-entry"
   else
     match e.effects with
-    | first :: _ when List.for_all (fun (p : B.posting) -> p.measure = first.measure) e.effects ->
+    | first :: _ when List.for_all (fun (p : Book.posting) -> p.measure = first.measure) e.effects
+      ->
         Ok (rows_of book first.measure e.effects)
     | _ -> Error "single-measure-movement-required"
 
-let open_plan ~book (plan : B.plan) =
+let open_plan ~book (plan : Book.plan) =
   if plan.paid_by <> None then Error "plan-already-paid"
   else if plan.cancelled_on <> None then Error "plan-cancelled"
   else
-    Ok
-      (rows_of book plan.measure
-         (List.map
-            (fun (locus, amount) -> { B.key = None; locus; measure = plan.measure; amount })
-            plan.changes))
+    let posting (locus, amount) = { Book.key = None; locus; measure = plan.measure; amount } in
+    Ok (rows_of book plan.measure (List.map posting plan.changes))
 
-let amounts book draft =
-  let rec loop position = function
-    | [] -> Ok []
-    | row :: rest ->
-        let* n =
-          Result.map_error
-            (Printf.sprintf "row-%d: %s" position)
-            (B.parse_amount book ~measure:draft.measure row.amount)
-        in
-        let* ns = loop (position + 1) rest in
-        Ok ((if row.negative then Z.neg n else n) :: ns)
-  in
-  match draft.rows with [] -> Error "posting-required" | _ :: _ -> loop 1 draft.rows
-
+(* Reading a form back: every amount first, then the Measure, then each Locus. *)
 let effects book draft =
-  let* quantities = amounts book draft in
-  if draft.measure = "" then Error "empty-measure"
-  else
-    let rec loop position = function
-      | [] -> Ok []
-      | ((row : row), amount) :: rest ->
-          if row.locus = "" then Error (Printf.sprintf "row-%d: empty-locus" position)
-          else
-            let* rest = loop (position + 1) rest in
-            Ok ({ B.key = row.key; locus = row.locus; measure = draft.measure; amount } :: rest)
-    in
-    loop 1 (List.combine draft.rows quantities)
+  let* () = check (draft.rows <> []) "posting-required" in
+  let signed (row : row) =
+    let* n = Book.parse_amount book ~measure:draft.measure row.amount in
+    Ok (if row.negative then Z.neg n else n)
+  in
+  let* amounts = numbered signed draft.rows in
+  let* () = check (draft.measure <> "") "empty-measure" in
+  let posting ((row : row), amount) =
+    let* () = check (row.locus <> "") "empty-locus" in
+    Ok { Book.key = row.key; locus = row.locus; measure = draft.measure; amount }
+  in
+  numbered posting (List.combine draft.rows amounts)
 
-type mode = New | Edit of B.entry | Pay of string
+type mode = New | Edit of Book.entry | Pay of string
 type form_row = { key : string option; locus : string; amount : string }
 
 let split_sign text =
-  let negative = String.starts_with ~prefix:"-" text in
-  if negative || String.starts_with ~prefix:"+" text then
-    (negative, String.sub text 1 (String.length text - 1))
+  if String.starts_with ~prefix:"-" text || String.starts_with ~prefix:"+" text then
+    (text.[0] = '-', String.sub text 1 (String.length text - 1))
   else (false, text)
 
-let form ~editing ~measure (rows : form_row list) =
-  {
-    measure;
-    rows =
-      List.map
-        (fun (row : form_row) ->
-          let negative, amount = split_sign row.amount in
-          let key =
-            match (editing, row.key) with
-            | Some (entry : B.entry), Some key ->
-                if
-                  List.exists
-                    (fun (p : B.posting) -> p.key = Some key && p.locus = row.locus)
-                    entry.effects
-                then Some key
-                else None
-            | _, key -> key
-          in
-          { key; locus = row.locus; negative; amount })
-        rows;
-  }
+(* While an entry is edited, a row keeps its key only as long as it keeps the
+   Locus that key had. *)
+let kept_key editing (row : form_row) =
+  match (editing, row.key) with
+  | Some (entry : Book.entry), Some key ->
+      let same (p : Book.posting) = p.key = Some key && p.locus = row.locus in
+      if List.exists same entry.effects then Some key else None
+  | _, key -> key
 
-type transaction = { entry : B.entry; replace : bool; plan : string option }
+let form ~editing ~measure (rows : form_row list) =
+  let row (r : form_row) =
+    let negative, amount = split_sign r.amount in
+    { key = kept_key editing r; locus = r.locus; negative; amount }
+  in
+  { measure; rows = List.map row rows }
+
+type transaction = { entry : Book.entry; replace : bool; plan : string option }
 type content = { day : string; memo : string; draft : t; original_amount : (string * Z.t) option }
 
 type error =
@@ -127,41 +127,41 @@ let draft_effects ~book draft = Result.map_error (fun why -> Postings why) (effe
 
 (* One Measure and nonzero rows are the form's own shape; only the sum can fail. *)
 let balanced effects =
-  let sum = List.fold_left (fun s (p : B.posting) -> Z.add s p.amount) Z.zero effects in
-  if Z.equal sum Z.zero then Ok () else Error Unbalanced
+  check
+    (Z.equal Z.zero (List.fold_left (fun s (p : Book.posting) -> Z.add s p.amount) Z.zero effects))
+    Unbalanced
 
-let build_transaction ~new_id ~book ~mode { day; memo = memo_str; draft; original_amount } =
+let build_transaction ~new_id ~book ~mode { day; memo = typed; draft; original_amount } =
   let* day = canonical_day day in
   let* effects = draft_effects ~book draft in
   let* () =
     match original_amount with
-    | Some (m, _) when not (List.mem_assoc m (B.measures book)) -> Error Original_measure
-    | _ -> Ok ()
+    | Some (m, _) -> check (List.mem_assoc m (Book.measures book)) Original_measure
+    | None -> Ok ()
   in
   let* () = balanced effects in
-  let memo =
-    match mode with
-    | Edit e when Option.value ~default:"" e.memo = memo_str -> e.memo
-    | New | Pay _ | Edit _ -> if memo_str = "" then None else Some memo_str
-  in
   let entry, replace, plan =
     match mode with
-    | Edit e -> ({ e with day; memo; effects }, true, None)
-    | New | Pay _ ->
-        ( {
-            B.id = new_id ();
+    | Edit e ->
+        (* An unchanged memo stays as it was, even an absent one. *)
+        let memo = if Option.value ~default:"" e.memo = typed then e.memo else optional typed in
+        ({ e with day; memo; effects }, true, None)
+    | New | Pay _ -> (
+        let fresh =
+          {
+            Book.id = new_id ();
             day;
-            memo;
+            memo = optional typed;
             effects;
             reversal_of = None;
             exchange = None;
             original_amount;
             merchant = None;
-          },
-          false,
-          match mode with Pay id -> Some id | New | Edit _ -> None )
+          }
+        in
+        (fresh, false, match mode with Pay id -> Some id | New | Edit _ -> None))
   in
-  match B.put_entry book ~replace entry ~plan with
+  match Book.put_entry book ~replace entry ~plan with
   | Ok _ -> Ok { entry; replace; plan }
   | Error reason -> Error (Admission { reason; id = entry.id })
 
@@ -169,13 +169,13 @@ let build_plan ~new_id ~book ~editing ~day ~draft =
   let* day = canonical_day day in
   let* effects = draft_effects ~book draft in
   let* () = balanced effects in
-  let changes = List.map (fun (e : B.posting) -> (e.locus, e.amount)) effects in
+  let changes = List.map (fun (e : Book.posting) -> (e.locus, e.amount)) effects in
   let plan, replace =
     match editing with
-    | Some (p : B.plan) -> ({ p with day; measure = draft.measure; changes }, true)
+    | Some (p : Book.plan) -> ({ p with day; measure = draft.measure; changes }, true)
     | None ->
         ( {
-            B.id = new_id ();
+            Book.id = new_id ();
             day;
             measure = draft.measure;
             changes;
@@ -184,7 +184,7 @@ let build_plan ~new_id ~book ~editing ~day ~draft =
           },
           false )
   in
-  match B.put_plan book ~replace plan with
+  match Book.put_plan book ~replace plan with
   | Ok _ -> Ok (plan, replace)
   | Error reason -> Error (Admission { reason; id = plan.id })
 
@@ -193,25 +193,23 @@ let build_plan ~new_id ~book ~editing ~day ~draft =
    that record is admissible. A refund is not refunded again, and a record is
    refunded once. *)
 let refund ~book ~new_id ~id ~day =
-  match B.find_entry book id with
+  match Book.find_entry book id with
   | None -> Error "unknown-entry"
-  | Some (target : B.entry) ->
-      if target.reversal_of <> None then Error "already-refund"
-      else if List.exists (fun (e : B.entry) -> e.reversal_of = Some id) (B.entries book) then
-        Error "already-refunded"
-      else
-        Ok
-          {
-            B.id = new_id ();
-            day;
-            memo = Some (match target.memo with Some m -> "Refund: " ^ m | None -> "Refund");
-            effects =
-              List.map (fun (p : B.posting) -> { p with amount = Z.neg p.amount }) target.effects;
-            reversal_of = Some id;
-            exchange = None;
-            original_amount = None;
-            merchant = None;
-          }
+  | Some target when target.reversal_of <> None -> Error "already-refund"
+  | Some _ when refunded book id -> Error "already-refunded"
+  | Some target ->
+      let negated (p : Book.posting) = { p with amount = Z.neg p.amount } in
+      Ok
+        {
+          Book.id = new_id ();
+          day;
+          memo = Some (match target.memo with Some m -> "Refund: " ^ m | None -> "Refund");
+          effects = List.map negated target.effects;
+          reversal_of = Some id;
+          exchange = None;
+          original_amount = None;
+          merchant = None;
+        }
 
 (* An exchange is one record of two rows in different Measures, linked by their
    keys: what left one account and what arrived in another. No rate is computed or
@@ -221,12 +219,12 @@ let exchange ~new_id ~day ~memo ~from:(src_locus, src_measure, src)
   if src_measure = dst_measure then Error "same-measure"
   else if Z.sign src <= 0 || Z.sign dst <= 0 then Error "non-positive-amount"
   else
-    let leg key locus measure amount = { B.key = Some key; locus; measure; amount } in
+    let leg key locus measure amount = { Book.key = Some key; locus; measure; amount } in
     Ok
       {
-        B.id = new_id ();
+        Book.id = new_id ();
         day;
-        memo = (match memo with "" -> None | m -> Some m);
+        memo = optional memo;
         effects =
           [
             leg "exchange-source" src_locus src_measure (Z.neg src);
