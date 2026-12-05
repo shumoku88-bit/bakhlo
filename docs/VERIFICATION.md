@@ -19,12 +19,12 @@ human acceptance and P7/power loss apart. What changed and why is that commit's 
   Amount and Day, on 20,000 random book.txt texts or empty books (exchanges with and
   without keys, taken and ambiguous legs, reversals, plans paid and cancelled,
   zero-origin, openings, bounded history, anchors): 9,210 loaded, the rest refused alike.
-  On those, 113,111 random changes (every `change`, `with_bounded_history`; 36,736
+  On those, 112,173 random changes (every `change`, `with_bounded_history`; 36,736
   accepted) and then every query (entries, plans, Loci, quantities, `format`,
   `parse_*`, `daily_pace`, `pools_at_end_of_days`, `past_paces`, `day_activities`,
-  `settles_plan`, `pool_candidates`): 2,995,273 answers, 0 differences. Every refusal
-  the changes can give came up but `plan-payment-missing` (book.txt refuses its cause).
-  With the source leg read before the destination, the same run found 61 differences.
+  `settles_plan`, `pool_candidates`): 2,995,273 answers, 0 differences. The changes met 42
+  different refusals, every one Book's own changes give among them. With the source leg read
+  before the destination, the first 4,000 books found 61 differences.
 - Timing on the startup probe's 109,500-entry book, medians (ms, old against new):
   reading the whole book.txt 1,040.8 against 1,033.2 (of seven); `of_txt` 127.4 against
   124.5, `past_paces` for 31 days 9.62 against 9.56, `pool_candidates` 6.92 against
