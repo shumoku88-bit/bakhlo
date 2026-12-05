@@ -11,6 +11,18 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/query.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); the 32 `test/queries`
+  answers pass.
+- A throwaway program (not committed) ran the old and new Query over a stub Book (labels,
+  amounts through Amount, strict dates): 300 synthetic books of up to 79 entries, 200
+  queries each of up to three terms drawn from 44 words (every field, bad fields,
+  periods and ranges at the year 0001 and 9999 edges, size operators and ranges), and
+  `days` of each word: 60,044 answers, 0 differences. On 109,500 entries, `food` took
+  44.6 and 42.0 ms (old) against 39.0 and 35.3 ms (new); `2026-10 amt:>1000` 5.6 and
+  5.5 ms against 5.8 and 5.3 ms.
+
 ## Finish household/transactions_flow.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
