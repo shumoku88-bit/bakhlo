@@ -8,7 +8,8 @@
 
 ## 不具合
 
-- 今は知られていない。
+- CIのLinux PTYの検査が一度だけ落ちた：`f42232f`の1回目に、Ctrl-Qのあと`FAIL: TUI exited with code 1`。
+  同じコミットのやり直しとmacOSでの3回は通る。もう一度落ちたら、そのログで原因を探す（検証記録の`f42232f`）。
 
 ## 次
 
@@ -26,7 +27,6 @@
 変わるときは先に聞く。コミットの件名は`Finish <path>`、済んだら行を消す。
 済んだもの：`household/amount.ml`（`53255fd`）と`Finish`の件名のコミット。内側（household）から外側（tui）へ、小さいものから。
 
-- `household/income_expense.ml(i)`（149行）
 - `household/liquidity.ml(i)`（183行）
 - `household/period.ml(i)`（255行）
 - `household/record.ml(i)`（305行）

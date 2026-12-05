@@ -13,7 +13,7 @@
    so they are left out. A Locus without a role is never guessed; its effect is
    kept as unresolved instead. An expense paid for a plan, or a refund of such a
    payment, is the plan's ([Book.settles_plan]); the rest is other spending. The
-   answers are pinned in test/reports ([INCOME-EXPENSE]). *)
+   answers are in test/reports ([INCOME-EXPENSE]). *)
 
 type line = { locus : string; amount : Z.t }
 
@@ -31,61 +31,67 @@ type summary = {
 type unresolved = { day : string; locus : string; measure : string; amount : Z.t }
 type t = { summaries : summary list; unresolved : unresolved list }
 
-let sum lines = List.fold_left (fun total (l : line) -> Z.add total l.amount) Z.zero lines
+(* A Locus's role; the first one listed counts. *)
+let role_of book =
+  let roles = Hashtbl.create 16 in
+  List.iter
+    (fun (locus, role) -> if not (Hashtbl.mem roles locus) then Hashtbl.add roles locus role)
+    (Book.roles book);
+  Hashtbl.find_opt roles
 
-(* Per Locus, in Locus order. *)
-let lines table =
-  Hashtbl.fold (fun locus amount acc -> { locus; amount } :: acc) table []
-  |> List.sort (fun (a : line) b -> String.compare a.locus b.locus)
+(* Sums by name: adding food 1200, rent 80000 and food 300 leaves food 1500 and
+   rent 80000, which [sorted] gives back in name order. *)
+let add table name amount =
+  Hashtbl.replace table name
+    (Z.add amount (Option.value ~default:Z.zero (Hashtbl.find_opt table name)))
 
-let add table locus amount =
-  Hashtbl.replace table locus
-    (Z.add amount (Option.value ~default:Z.zero (Hashtbl.find_opt table locus)))
+let sorted table =
+  List.sort
+    (fun (a, _) (b, _) -> String.compare a b)
+    (Hashtbl.fold (fun k v acc -> (k, v) :: acc) table [])
+
+let lines table = List.map (fun (locus, amount) -> { locus; amount }) (sorted table)
+let total lines = List.fold_left (fun t (l : line) -> Z.add t l.amount) Z.zero lines
 
 let compute book ~start ~stop =
-  let roles = Book.roles book in
-  let settles_plan = Book.settles_plan book in
+  let role = role_of book and settles_plan = Book.settles_plan book in
   let entries =
     List.filter (fun (e : Book.entry) -> start <= e.day && e.day < stop) (Book.entries book)
   in
-  let unresolved = ref [] in
   let summary measure =
     let income = Hashtbl.create 16 and expense = Hashtbl.create 16 in
-    let scheduled = ref Z.zero and other = ref Z.zero in
+    let scheduled = ref Z.zero and unresolved = ref [] in
+    let count (e : Book.entry) (p : Book.posting) =
+      match role p.locus with
+      | Some Income -> add income p.locus (Z.neg p.amount)
+      | Some Expense ->
+          add expense p.locus p.amount;
+          if settles_plan e then scheduled := Z.add !scheduled p.amount
+      | Some (Asset | Liability | Equity) -> ()
+      | None ->
+          unresolved := { day = e.day; locus = p.locus; measure; amount = p.amount } :: !unresolved
+    in
     List.iter
       (fun (e : Book.entry) ->
-        let for_plan = settles_plan e in
-        List.iter
-          (fun (p : Book.posting) ->
-            if p.measure = measure then
-              match List.assoc_opt p.locus roles with
-              | Some Income -> add income p.locus (Z.neg p.amount)
-              | Some Expense ->
-                  add expense p.locus p.amount;
-                  if for_plan then scheduled := Z.add !scheduled p.amount
-                  else other := Z.add !other p.amount
-              | Some (Asset | Liability | Equity) -> ()
-              | None ->
-                  unresolved :=
-                    { day = e.day; locus = p.locus; measure; amount = p.amount } :: !unresolved)
-          e.effects)
+        List.iter (fun (p : Book.posting) -> if p.measure = measure then count e p) e.effects)
       entries;
     let income = lines income and expense = lines expense in
-    let total_income = sum income and total_expense = sum expense in
-    {
-      measure;
-      income;
-      expense;
-      total_income;
-      total_expense;
-      scheduled = !scheduled;
-      other = !other;
-      net = Z.sub total_income total_expense;
-    }
+    let total_income = total income and total_expense = total expense in
+    ( {
+        measure;
+        income;
+        expense;
+        total_income;
+        total_expense;
+        scheduled = !scheduled;
+        other = Z.sub total_expense !scheduled;
+        net = Z.sub total_income total_expense;
+      },
+      List.rev !unresolved )
   in
   let measures = List.sort_uniq String.compare (List.map fst (Book.measures book)) in
-  let summaries = List.map summary measures in
-  { summaries; unresolved = List.rev !unresolved }
+  let each = List.map summary measures in
+  { summaries = List.map fst each; unresolved = List.concat_map snd each }
 
 (* The Actual list asks a smaller question of any rows it shows (a day under a
    filter, a whole window): how much EXPENSE they hold per Measure, and whether
@@ -93,21 +99,14 @@ let compute book ~start ~stop =
 type spending = { totals : (string * Z.t) list; partial : bool }
 
 let spending book =
-  let roles = Hashtbl.create 16 in
-  List.iter
-    (fun (locus, role) -> if not (Hashtbl.mem roles locus) then Hashtbl.add roles locus role)
-    (Book.roles book);
+  let role = role_of book in
   fun entries ->
     let totals = Hashtbl.create 4 and partial = ref false in
-    List.iter
-      (fun (e : Book.entry) ->
-        List.iter
-          (fun (p : Book.posting) ->
-            match Hashtbl.find_opt roles p.locus with
-            | Some Book.T.Expense -> add totals p.measure p.amount
-            | Some (Income | Asset | Liability | Equity) -> ()
-            | None -> partial := true)
-          e.effects)
-      entries;
-    let totals = Hashtbl.fold (fun measure sum acc -> (measure, sum) :: acc) totals [] in
-    { totals = List.sort (fun (a, _) (b, _) -> String.compare a b) totals; partial = !partial }
+    let count (p : Book.posting) =
+      match role p.locus with
+      | Some Expense -> add totals p.measure p.amount
+      | Some (Income | Asset | Liability | Equity) -> ()
+      | None -> partial := true
+    in
+    List.iter (fun (e : Book.entry) -> List.iter count e.effects) entries;
+    { totals = sorted totals; partial = !partial }

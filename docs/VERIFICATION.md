@@ -11,10 +11,26 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/income_expense.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- A throwaway program (not committed) ran the old and new `compute` and `spending` over
+  a stub Book: 5,000 synthetic books of up to 49 entries (eight Loci, some without a
+  role, one listed twice; Measures missing, repeated or unused; a quarter settling a
+  plan) with random windows and row subsets: 0 differences. On 109,500 entries (ms,
+  two runs): one month 8.4, 9.6 (old) against 8.0, 8.0 (new); a year 61.0, 57.6
+  against 43.8, 43.1; `spending` of every entry 17.0, 15.4 against 16.0, 16.0. A
+  first version that built lists of effects took a year in 106.7 and 98.9 ms and was
+  not kept.
+
 ## Finish household/query.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0); the 32 `test/queries`
   answers pass.
+- CI for `537ae3a` passed. CI for `f42232f` ([run 47525099758](https://github.com/shumoku88-bit/bakhlo/actions/runs/47525099758)):
+  build and tests passed; the Linux PTY lane failed on attempt 1 (`FAIL: TUI exited with
+  code 1` after Ctrl-Q) and passed on attempt 2 (failed job rerun, same commit). The same
+  PTY check on macOS passed 3 times of 3 at `f42232f`. Cause not found.
 - A throwaway program (not committed) ran the old and new Query over a stub Book (labels,
   amounts through Amount, strict dates): 300 synthetic books of up to 79 entries, 200
   queries each of up to three terms drawn from 44 words (every field, bad fields,
