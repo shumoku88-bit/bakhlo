@@ -11,6 +11,19 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Amount rewritten plainly (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); the 78 `test/amounts`
+  answers and `amount_boundary_tests` pass unchanged; privacy-scan checked 1 file with
+  no match.
+- A throwaway program (not committed) ran the old and new `parse_positive` and
+  `parse_signed` on 300,000 random inputs each (scales 0–3, mixed half/full-width,
+  tabs, unknown bytes) and `format` on 30,005 values. 123 answers differed, all of one
+  kind: text that divides by zero and also holds an unreadable character (`2/0x`,
+  `2/0\t`) was refused as `division-by-zero` and is now `invalid-amount`. Both refuse.
+- Latest-data check: not executed (no amount the household typed can tell more than
+  the comparison).
+
 ## An empty preset name is refused (2026-12-05)
 
 - The new `set.answers` sample (empty name, three dates) failed before the change
