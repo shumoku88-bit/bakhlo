@@ -28,7 +28,6 @@
 変わるときは先に聞く。コミットの件名は`Finish <path>`、済んだら行を消す。
 済んだもの：`household/amount.ml`（`53255fd`）と`Finish`の件名のコミット。内側（household）から外側（tui）へ、小さいものから。
 
-- `store/book_file.ml(i)`（403行）
 - `cli/`の小さいもの：`width`、`locus_roles`、`balance_view_data`、`config`、`amount_refusal`
   （前から出ない`"invalid-integer"`を消す）、`book_display`、`attention_data`、`draft`
 - `cli/command_line.ml(i)`（156行）、`cli/scheduled_coverage.ml(i)`（284行）、`cli/pace.ml(i)`（351行）

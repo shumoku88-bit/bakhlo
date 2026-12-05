@@ -11,6 +11,18 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish store/book_file.ml (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0), `book_file_tests` and the
+  TUI save and recovery scenarios included.
+- Nothing ran `--restore-copy-from`, so the old (HEAD) and new TUI binaries ran it and
+  `--copy-from` from `examples/book.txt` to a fresh file (exit 0, bytes equal), onto an
+  existing file and from a text that is not a book (both exit 1, no target written): the
+  same messages and exits.
+- Reading the startup probe's 11,488,628-byte book (`read`), medians of 15 runs of 20:
+  2.389 against 2.358 ms and 2.383 against 2.383 ms (old against new).
+- CI for `c9bc8a0` passed.
+
 ## Finish book_txt/book_txt.ml (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0); the 64 common-format

@@ -20,7 +20,6 @@ module T = Bakhlo_book_txt.Book_txt
 exception Refused of string
 
 let require p why = if not p then raise (Refused why)
-let get why = function Ok x -> x | Error _ -> raise (Refused why)
 
 (* Request the platform's durable flush: F_FULLFSYNC where available on macOS,
    fsync elsewhere. The implementation is in full_sync_stubs.c. *)
@@ -45,11 +44,17 @@ type outcome =
   | Conflict
   | Refused_input of string
   | Uncertain of { expected : string }
-      (** The replacement may or may not have happened; [expected] is the revision the
-          file has if it did. *)
 
 let stamp_of (s : Unix.stats) =
   { dev = s.st_dev; ino = s.st_ino; size = s.st_size; mtime = s.st_mtime }
+
+(* Read into [b] until it is full or the file ends; how many bytes came. *)
+let fill fd b =
+  let size = Bytes.length b in
+  let rec go n =
+    if n < size then match Unix.read fd b n (size - n) with 0 -> n | k -> go (n + k) else n
+  in
+  go 0
 
 (* 1. Read one file, not pieces of two versions.
 
@@ -73,20 +78,18 @@ let read_stamped path =
       (* Exactly the size the file had when opened, then the end of the file. *)
       let size = initial.st_size in
       let b = Bytes.create size in
-      let rec fill n =
-        if n < size then match Unix.read fd b n (size - n) with 0 -> n | k -> fill (n + k) else n
-      in
-      require (fill 0 = size && Unix.read fd (Bytes.create 1) 0 1 = 0) "changed-during-read";
+      require (fill fd b = size && Unix.read fd (Bytes.create 1) 0 1 = 0) "changed-during-read";
       require (check (Unix.fstat fd) && check (Unix.lstat path)) "changed-during-read";
       (Bytes.unsafe_to_string b, stamp_of initial))
 
 let read path = fst (read_stamped path)
-let writer_locks : (string, int) Hashtbl.t = Hashtbl.create 8
 
 (* The lock has its own stable name because publishing replaces the book's
    inode. It serializes cooperative writers, but does not prove that a session
    is current: [publish] must check that separately while holding the lock.
    Nested calls in this process reuse the lock via [writer_locks]. *)
+let writer_locks : (string, int) Hashtbl.t = Hashtbl.create 8
+
 let with_writer path f =
   let lockpath = path ^ ".lock" in
   match Hashtbl.find_opt writer_locks lockpath with
@@ -144,13 +147,7 @@ let nonce () =
     ~finally:(fun () -> Unix.close fd)
     (fun () ->
       let b = Bytes.create 12 in
-      let rec loop n =
-        if n < 12 then (
-          let count = Unix.read fd b n (12 - n) in
-          require (count > 0) "entropy-read";
-          loop (n + count))
-      in
-      loop 0;
+      require (fill fd b = 12) "entropy-read";
       String.concat "" (List.init 12 (fun n -> Printf.sprintf "%02x" (Char.code (Bytes.get b n)))))
 
 let new_id () = "entry-" ^ nonce ()
@@ -202,7 +199,9 @@ let write_atomic path bytes =
       require (read path = bytes) "replacement-readback-changed")
 
 let create_empty ~path ~measure ~scale =
-  let book = get "empty-book-refused" (B.empty ~measure ~scale) in
+  let book =
+    match B.empty ~measure ~scale with Ok b -> b | Error _ -> raise (Refused "empty-book-refused")
+  in
   let bytes = T.print (B.txt book) in
   write_new path bytes;
   sync_parent path;
@@ -311,17 +310,18 @@ let confirms ~expected session = session.revision = expected
    A .prev file is evidence, not an instruction to roll back. Copy only to an
    explicitly fresh target, preserving original bytes. Checking that copy is
    neither automatic adoption, reconciliation nor a format upgrade. *)
-let restore_copy ~source ~target =
-  let bytes, _ = read_stamped source in
-  let original = of_bytes source bytes (stamp_of (Unix.lstat source)) in
+let copy ~source ~target =
+  let bytes, stamp = read_stamped source in
+  ignore (of_bytes source bytes stamp);
   write_new target bytes;
   sync_parent target;
+  bytes
+
+let restore_copy ~source ~target =
+  let bytes = copy ~source ~target in
   require (read source = bytes) "source-changed-during-restore";
-  require ((load target).revision = original.revision) "restored-readback-changed"
+  require ((load target).revision = revision_of_bytes bytes) "restored-readback-changed"
 
 let create_copy ~source ~target =
-  let bytes, _ = read_stamped source in
-  ignore (of_bytes source bytes (stamp_of (Unix.lstat source)));
-  write_new target bytes;
-  sync_parent target;
-  require (read_revision source = revision_of_bytes bytes) "source-changed-during-copy"
+  let bytes = copy ~source ~target in
+  require (read source = bytes) "source-changed-during-copy"
