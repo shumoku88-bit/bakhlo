@@ -1,81 +1,70 @@
-(* Plans in series. A series is not stored: it is the open plans of one Measure
-   whose signed Loci are the same (which Loci are paid from and which receive),
-   whatever their amounts. Rent paid every month from the bank is one series;
-   the same rent paid once from the wallet is another.
+(* Plans in series.
 
-   Three household operations follow from that:
-   - a batch amount change, for a price change: every chosen two-row plan gets
-     the new amount, a split plan is refused (no allocation is guessed) and a
-     plan already at that amount is left out;
-   - replenishment, for filling the coming months: the k-th occurrence after an
-     anchor keeps the anchor's day of the month, and a month without that day
-     is left for the person to date (never clamped to another day);
-   - cancellation is Book's (one Cancel_plan per plan, applied together). *)
-module B = Book
+   Rent paid from the bank every month is one series; the same rent paid once
+   from the wallet is another. A series is the open plans of one Measure that
+   move money between the same Loci the same way, whatever their amounts.
+   Nothing about it is stored.
+
+   A series is useful twice: when the rent goes up, every plan gets the new
+   amount at once; and when the coming months are filled in, each new plan
+   keeps the day of the month. *)
 
 type shape = { negative : string list; positive : string list }
 
-let shape (p : B.plan) =
-  let side keep =
+let shape (p : Book.plan) =
+  let side sign =
     List.sort_uniq String.compare
-      (List.filter_map (fun (locus, q) -> if keep (Z.sign q) then Some locus else None) p.changes)
+      (List.filter_map (fun (locus, q) -> if Z.sign q = sign then Some locus else None) p.changes)
   in
-  { negative = side (fun s -> s < 0); positive = side (fun s -> s > 0) }
+  { negative = side (-1); positive = side 1 }
 
-let by_day (a : B.plan) (b : B.plan) =
-  match String.compare a.day b.day with 0 -> String.compare a.id b.id | c -> c
+let same (a : Book.plan) (b : Book.plan) = a.measure = b.measure && shape a = shape b
+let by_day (a : Book.plan) (b : Book.plan) = compare (a.day, a.id) (b.day, b.id)
 
-let same (a : B.plan) (b : B.plan) = a.measure = b.measure && shape a = shape b
-
-let series_of book (source : B.plan) =
-  let open_plans = B.open_plans book in
-  if not (List.exists (( = ) source) open_plans) then Error "source-not-open"
-  else Ok (List.stable_sort by_day (List.filter (same source) open_plans))
+let series_of book source =
+  let plans = Book.open_plans book in
+  if List.mem source plans then Ok (List.stable_sort by_day (List.filter (same source) plans))
+  else Error "source-not-open"
 
 let series book =
   let rec group = function
     | [] -> []
-    | (p : B.plan) :: rest ->
+    | p :: rest ->
         let mine, others = List.partition (same p) rest in
         (p :: mine) :: group others
   in
-  group (List.stable_sort by_day (B.open_plans book))
+  group (List.stable_sort by_day (Book.open_plans book))
 
-let simple_amount (p : B.plan) =
+(* A new price fits a plan with one payer and one receiver. A split plan is
+   refused: how to share the new price among its rows is not guessed. *)
+let simple_amount (p : Book.plan) =
   match p.changes with
-  | [ (a, x); (b, y) ] when a <> b && Z.sign x * Z.sign y < 0 ->
-      Some (if Z.sign x > 0 then x else y)
+  | [ (a, x); (b, y) ] when a <> b && Z.sign x * Z.sign y < 0 -> Some (Z.max x y)
   | _ -> None
+
+let with_amount amount (p : Book.plan) =
+  let signed q = if Z.sign q < 0 then Z.neg amount else amount in
+  { p with changes = List.map (fun (locus, q) -> (locus, signed q)) p.changes }
 
 let change_amount plans ~amount =
   match List.find_opt (fun p -> simple_amount p = None) plans with
-  | Some (p : B.plan) -> Error ("split-plan:" ^ p.id)
+  | Some p -> Error ("split-plan:" ^ p.id)
   | None -> (
-      let changed =
-        List.filter_map
-          (fun (p : B.plan) ->
-            if simple_amount p = Some amount then None
-            else
-              Some
-                {
-                  p with
-                  changes =
-                    List.map
-                      (fun (locus, q) -> (locus, if Z.sign q < 0 then Z.neg amount else amount))
-                      p.changes;
-                })
-          plans
-      in
-      match changed with [] -> Error "unchanged" | _ -> Ok changed)
+      match List.filter (fun p -> simple_amount p <> Some amount) plans with
+      | [] -> Error "unchanged"
+      | plans -> Ok (List.map (with_amount amount) plans))
 
+(* Filling in the coming months. Monthly from 2026-01-31, the next is 2026-02-31,
+   which does not exist: it is Missing, left for the household to date, never
+   moved to another day. The one after is 2026-03-31 again. *)
 type slot = Dated of string | Missing of { year : int; month : int; day : int }
 
 let slot ~anchor ~every_months k =
   match Day.parts anchor with
   | Error _ -> None
   | Ok (year, month, day) ->
-      let index = (year * 12) + (month - 1) + (k * every_months) in
-      let year = index / 12 and month = (index mod 12) + 1 in
+      let months = (year * 12) + (month - 1) + (k * every_months) in
+      let year = months / 12 and month = (months mod 12) + 1 in
       if year < 1 || year > 9999 then None
       else if day > Day.days_in_month ~year ~month then Some (Missing { year; month; day })
       else Some (Dated (Printf.sprintf "%04d-%02d-%02d" year month day))

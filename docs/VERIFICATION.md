@@ -11,6 +11,17 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/schedule.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- A throwaway program (not committed) ran the old and new Schedule over a stub Book:
+  20,000 synthetic books of up to 11 open plans (1–3 rows, amounts −3..3, two-row
+  plans whose sides do not balance included) for `shape`, `simple_amount`, `series_of`
+  (a plan not in the book included), `series` and `change_amount`, and 200,000
+  `slot` questions (seven anchors, every 1–24 months, k −100..99): 629,763 answers,
+  0 differences. The `slot` example in schedule.mli was run and gives Missing, then
+  2026-03-31.
+
 ## Finish household/day.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0); privacy-scan checked
@@ -23,6 +34,8 @@ human acceptance and P7/power loss apart. What changed and why is that commit's 
   same answer every time (0 differences). The same run gave 0 differences for
   Amount through `Fullwidth` on 200,000 inputs.
 - Each example in the new comments was run by hand and gives what it says.
+- CI for `85a9c7e` passed, the Linux PTY lane included
+  ([run 47523149796](https://github.com/shumoku88-bit/bakhlo/actions/runs/47523149796)).
 
 ## Finish household/amount.mli (2026-12-05)
 
