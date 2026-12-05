@@ -23,9 +23,8 @@
 
 1ファイル（`.ml`と`.mli`の組）ずつ、`household/amount.ml`の形へ。書き直しは moko が読んでからコミットし、
 動きは変えない（前後の版を同じ入力で比べる）。コミットの件名は`Finish <path>`、済んだら行を消す。
-済んだもの：`household/amount.ml`（`53255fd`）。内側（household）から外側（tui）へ、小さいものから。
+済んだもの：`household/amount.ml`（`53255fd`）と`Finish`の件名のコミット。内側（household）から外側（tui）へ、小さいものから。
 
-- `household/amount.mli`
 - `household/day.ml(i)`（185行）
 - `household/schedule.ml(i)`（114行）
 - `household/transactions_flow.ml(i)`（79行）

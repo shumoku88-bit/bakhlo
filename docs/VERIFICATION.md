@@ -11,6 +11,13 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/amount.mli (2026-12-05)
+
+- Comments only; the signatures are unchanged. `./tools/check` and
+  `./tools/format --check` passed (exit 0). The new comments' examples are
+  `test/amounts` answers, except two run by hand in a throwaway program: `format` at
+  scale 2 gives `12.50` for 1250, and `parse_positive` at scale 0 gives 1200 for `１，２００`.
+
 ## Amount rewritten plainly (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0); the 78 `test/amounts`
