@@ -44,14 +44,14 @@ let message ?today refusal =
 
 let ( let* ) = Result.bind
 
-(* 1. Reading the file. *)
+(* Reading the file. *)
 
 let token text = text <> "" && String.for_all (fun c -> Char.code c > 32 && Char.code c <> 127) text
 let canonical day = Day.normalize day = Ok day
 
-let rec increasing = function
-  | a :: (b :: _ as rest) -> a < b && increasing rest
-  | [] | [ _ ] -> true
+(* Boundary dates a, b, c give the windows [a, b) and [b, c). *)
+let rec pairs = function a :: (b :: _ as rest) -> (a, b) :: pairs rest | [] | [ _ ] -> []
+let increasing dates = List.for_all (fun (a, b) -> a < b) (pairs dates)
 
 let parse text =
   let rec read names presets = function
@@ -71,13 +71,9 @@ let parse text =
   |> read [] []
 
 let windows presets =
-  let rec pairs name = function
-    | a :: (b :: _ as rest) -> (name, a, b) :: pairs name rest
-    | [] | [ _ ] -> []
-  in
-  List.concat_map (fun (name, dates) -> pairs name dates) presets
+  List.concat_map (fun (name, dates) -> List.map (fun (a, b) -> (name, a, b)) (pairs dates)) presets
 
-(* 2. The cycle of a day: exactly one preset must cover it. *)
+(* The cycle of a day: exactly one preset must cover it. *)
 
 type cycle = { name : string; windows : (string * string) list; index : int }
 
@@ -89,8 +85,8 @@ let read config =
 
 let cycle presets ~day =
   let own (name, dates) =
-    let ws = List.map (fun (_, a, b) -> (a, b)) (windows [ (name, dates) ]) in
-    Option.map (fun index -> { name; windows = ws; index }) (List.find_index (contains day) ws)
+    let windows = pairs dates in
+    Option.map (fun index -> { name; windows; index }) (List.find_index (contains day) windows)
   in
   match List.filter_map own presets with
   | [ cycle ] -> Ok cycle
@@ -121,7 +117,7 @@ let print presets =
   String.concat ""
     (List.map (fun (name, dates) -> String.concat "\t" (name :: dates) ^ "\n") presets)
 
-(* 3. A window of a span, moved by whole spans. Months and years keep the day of
+(* A window of a span, moved by whole spans. Months and years keep the day of
    the month only to find the start; a window always starts on the 1st. *)
 
 type span = Day | Month | Year | Cycle | Previous_cycle | All
@@ -129,20 +125,16 @@ type span = Day | Month | Year | Cycle | Previous_cycle | All
 let calendar step = Result.map_error (fun _ -> Out_of_range) step
 
 let window ~config ~day span ~offset =
+  let moved first shift =
+    let* start = calendar (shift first offset) in
+    let* stop = calendar (shift start 1) in
+    Ok (start, stop)
+  in
   match span with
   | All -> Ok ("0001-01-01", "9999-12-31")
-  | Day ->
-      let* start = calendar (Day.shift_days day offset) in
-      let* stop = calendar (Day.shift_days start 1) in
-      Ok (start, stop)
-  | Month ->
-      let* start = calendar (Day.shift_months (String.sub day 0 8 ^ "01") offset) in
-      let* stop = calendar (Day.shift_months start 1) in
-      Ok (start, stop)
-  | Year ->
-      let* start = calendar (Day.shift_years (String.sub day 0 4 ^ "-01-01") offset) in
-      let* stop = calendar (Day.shift_years start 1) in
-      Ok (start, stop)
+  | Day -> moved day Day.shift_days
+  | Month -> moved (String.sub day 0 8 ^ "01") Day.shift_months
+  | Year -> moved (String.sub day 0 4 ^ "-01-01") Day.shift_years
   | Cycle | Previous_cycle ->
       let* presets = read config in
       let* cycle = cycle presets ~day in
@@ -150,7 +142,7 @@ let window ~config ~day span ~offset =
       if target < 0 then Error Outside_presets
       else Option.to_result ~none:Outside_presets (List.nth_opt cycle.windows target)
 
-(* 4. The days Daily Pace History lists, through today or through the end of the
+(* The days Daily Pace History lists, through today or through the end of the
    previous cycle. *)
 
 type range = Last_days of int | Month_to_date | Cycle_to_date | Whole_previous_cycle
@@ -168,7 +160,7 @@ let range ~config ~today = function
       let* last = calendar (Day.shift_days stop (-1)) in
       Ok (first, last)
 
-(* 5. Comparison windows: include today in the elapsed count; zero days is an
+(* Comparison windows: include today in the elapsed count; zero days is an
    empty window, not the whole previous window. *)
 
 let elapsed ~today (start, stop) =

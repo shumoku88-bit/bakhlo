@@ -11,6 +11,18 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/period.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); the `test/periods` answers
+  pass.
+- A throwaway program (not committed) ran the old and new Period on 40,000 random
+  boundary-presets.tsv texts (blank, comment, CRLF, duplicate and empty names, bad and
+  unordered dates, 9999 and 0001 edges, or no file) through `read`, `code`, `message`,
+  `windows`, `cycle`, `window_of`, `set_preset`, `print`, `window` for every span with
+  offsets −4..4, `range` for every kind, `elapsed` and `same_age`: 563,926 answers,
+  0 differences. Not timed: these run a few times per view, and the only new work is
+  one list of date pairs per preset line.
+
 ## Finish household/liquidity.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
