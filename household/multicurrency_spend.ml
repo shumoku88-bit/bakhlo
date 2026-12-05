@@ -88,6 +88,10 @@ let occurrence (e : Book.entry) =
       }
   | _ -> invalid_arg ("Multicurrency_spend: exchange leg missing in " ^ e.id)
 
+(* What one family of entries (ordinary or exchange) spent, and its rows
+   without a role, newest first while gathering. *)
+type family = { mutable spent : Z.t M.t; mutable unknown : unresolved_effect list }
+
 let by_day (a : Book.entry) (b : Book.entry) =
   match String.compare a.day b.day with 0 -> String.compare a.id b.id | order -> order
 
@@ -96,68 +100,56 @@ let compute book ~start:start_day ~stop:end_exclusive =
   let* () = check (Day.is_valid end_exclusive) Bad_end in
   let* () = check (start_day < end_exclusive) Empty_window in
   let role = Book.role_of book in
-  let expense (p : Book.posting) = role p.locus = Some Book.T.Expense in
-  let unknown (p : Book.posting) = role p.locus = None && Z.sign p.amount <> 0 in
-  let entries =
-    Book.entries book
-    |> List.filter (fun (e : Book.entry) -> start_day <= e.day && e.day < end_exclusive)
-    |> List.stable_sort by_day
-  in
-  let exchanges, ordinary = List.partition (fun (e : Book.entry) -> e.exchange <> None) entries in
-  let spent entries =
-    let add_expense map (p : Book.posting) =
-      if expense p then add map p.measure p.amount else map
+  let ordinary = { spent = M.empty; unknown = [] }
+  and exchange = { spent = M.empty; unknown = [] } in
+  let exchanges = ref [] and counted = ref M.empty and witnesses = ref [] in
+  (* One walk over the window, each entry's rows read once. Gathering each
+     family in its own walk read more simply but was slower: the walks kept
+     the whole window alive (docs/VERIFICATION.md, 2026-12-05). *)
+  let visit (e : Book.entry) =
+    let family = if e.exchange = None then ordinary else exchange in
+    let spent_something = ref false and unknown = ref false in
+    let row (p : Book.posting) =
+      match role p.locus with
+      | Some Expense ->
+          family.spent <- add family.spent p.measure p.amount;
+          if Z.sign p.amount > 0 then spent_something := true
+      | None when Z.sign p.amount <> 0 ->
+          family.unknown <- { event = e.id; date = e.day; posting = p } :: family.unknown;
+          unknown := true
+      | _ -> ()
     in
-    totals
-      (List.fold_left
-         (fun map (e : Book.entry) -> List.fold_left add_expense map e.effects)
-         M.empty entries)
+    List.iter row e.effects;
+    if e.exchange <> None then exchanges := occurrence e :: !exchanges;
+    (* An original amount counts for an ordinary entry that spent something;
+       otherwise it is kept, with the reason it was not counted. *)
+    let original (measure, quanta) =
+      let keep reason =
+        witnesses :=
+          ({ event = e.id; date = e.day; measure; quanta; reason } : original_witness) :: !witnesses
+      in
+      if e.exchange <> None then keep Exchange_event
+      else if !spent_something then counted := add !counted measure quanta
+      else if !unknown then keep Unresolved_roles
+      else keep No_positive_expense
+    in
+    Option.iter original e.original_amount
   in
-  let unresolved entries =
-    List.concat_map
-      (fun (e : Book.entry) ->
-        List.filter_map
-          (fun p -> if unknown p then Some { event = e.id; date = e.day; posting = p } else None)
-          e.effects)
-      entries
-  in
-  (* An original amount counts for an ordinary entry that spent something;
-     otherwise it is kept, with the reason it was not counted. *)
-  let not_counted (e : Book.entry) =
-    if e.exchange <> None then Some Exchange_event
-    else if List.exists (fun (p : Book.posting) -> expense p && Z.sign p.amount > 0) e.effects then
-      None
-    else if List.exists unknown e.effects then Some Unresolved_roles
-    else Some No_positive_expense
-  in
-  let originals =
-    List.filter_map
-      (fun (e : Book.entry) ->
-        Option.map (fun (measure, quanta) -> (e, measure, quanta, not_counted e)) e.original_amount)
-      entries
-  in
-  let counted =
-    List.filter_map (fun (_, m, q, why) -> if why = None then Some (m, q) else None) originals
-  in
-  let witnesses keep =
-    List.filter_map
-      (fun ((e : Book.entry), measure, quanta, why) ->
-        match why with
-        | Some reason when keep reason ->
-            Some ({ event = e.id; date = e.day; measure; quanta; reason } : original_witness)
-        | _ -> None)
-      originals
-  in
+  Book.entries book
+  |> List.filter (fun (e : Book.entry) -> start_day <= e.day && e.day < end_exclusive)
+  |> List.stable_sort by_day |> List.iter visit;
+  let witnesses = List.rev !witnesses in
+  let unresolved (w : original_witness) = w.reason = Unresolved_roles in
   Ok
     {
       start_day;
       end_exclusive;
-      ordinary_expense = spent ordinary;
-      original_expense = totals (List.fold_left (fun map (m, q) -> add map m q) M.empty counted);
-      exchange_expense = spent exchanges;
-      exchanges = List.map occurrence exchanges;
-      unresolved_ordinary = unresolved ordinary;
-      unresolved_exchange = unresolved exchanges;
-      unresolved_original = witnesses (( = ) Unresolved_roles);
-      uncounted_original = witnesses (( <> ) Unresolved_roles);
+      ordinary_expense = totals ordinary.spent;
+      original_expense = totals !counted;
+      exchange_expense = totals exchange.spent;
+      exchanges = List.rev !exchanges;
+      unresolved_ordinary = List.rev ordinary.unknown;
+      unresolved_exchange = List.rev exchange.unknown;
+      unresolved_original = List.filter unresolved witnesses;
+      uncounted_original = List.filter (fun w -> not (unresolved w)) witnesses;
     }

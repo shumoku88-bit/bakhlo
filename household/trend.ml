@@ -224,14 +224,17 @@ let project book ~observed_at ~boundary_presets_text ~grain ~scope ~coordinates 
     if start_day < end_exclusive then Some (start_day, end_exclusive, start, stop) else None
   in
   let windows = List.filter_map clip natural in
-  (* Each chosen Locus's recorded flow per day, in one walk over the book. *)
-  let chosen locus = List.exists (fun c -> c.locus = locus) coordinates in
-  let flow = Hashtbl.create 64 in
+  (* Each chosen Locus's recorded flow per day, in one walk over the book. One
+     table per Locus: one table keyed by (Locus, day) read as simply but was
+     slower (docs/VERIFICATION.md, 2026-12-05). *)
+  let flow = Hashtbl.create 8 in
+  List.iter (fun c -> Hashtbl.replace flow c.locus (Hashtbl.create 64)) coordinates;
   let add day (p : Book.posting) =
-    if chosen p.locus && p.measure = measure then
-      let key = (p.locus, day) in
-      Hashtbl.replace flow key
-        (Z.add p.amount (Option.value ~default:Z.zero (Hashtbl.find_opt flow key)))
+    match Hashtbl.find_opt flow p.locus with
+    | Some days when p.measure = measure ->
+        Hashtbl.replace days day
+          (Z.add p.amount (Option.value ~default:Z.zero (Hashtbl.find_opt days day)))
+    | _ -> ()
   in
   List.iter
     (fun (entry : Book.entry) ->
@@ -239,8 +242,7 @@ let project book ~observed_at ~boundary_presets_text ~grain ~scope ~coordinates 
         List.iter (add entry.day) entry.effects)
     (Book.entries book);
   let sums_of locus =
-    running_sums
-      (Hashtbl.fold (fun (l, day) x acc -> if l = locus then (day, x) :: acc else acc) flow [])
+    running_sums (Hashtbl.fold (fun day x acc -> (day, x) :: acc) (Hashtbl.find flow locus) [])
   in
   let point sums (start_day, end_exclusive, natural_start, natural_end) =
     let observed_days = days_between start_day end_exclusive in

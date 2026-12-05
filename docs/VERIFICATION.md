@@ -11,6 +11,34 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Speed back where the rewrites lost it (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0). Each file was compared
+  again with its version before the rewrite, on the throwaway programs of its own entry
+  below: 0 differences each (multicurrency_spend 20,000 books, trend 80,000 answers,
+  liquidity 100,000 questions, schedule 629,763 checks, period 563,926 answers).
+- Timings, old (before the rewrite) against new; medians, same machine:
+  - `multicurrency_spend` (109,500 entries, of nine, interleaved): 188.1 and 204.2
+    against 181.5 and 184.3 ms. Gathering each family in its own walk was the 266 ms;
+    keeping every entry's rows in a list first was 270 ms. One walk now.
+  - `trend` `project` (109,500 entries, of seven): by day 29.0 against 27.3 ms, by cycle
+    27.5 against 24.2; `initial_series` 32.4 against 26.6. One table keyed by
+    (Locus, day) was the 34.6 and 31.7.
+  - `liquidity` (2,000 open plans, of 15, interleaved): 0.461 against 0.472 and 0.478
+    ms per call (the committed rewrite: 0.583). `List.mem` and a day table that grew
+    were the cost; a loop instead of the fold changed nothing and was not kept.
+  - `schedule` (2,000 open plans, of 15): `series` 1.009 against 1.004 ms, `series_of`
+    1.032 against 1.029 (the committed rewrite: 1.358 and 1.398, from `compare` on
+    pairs).
+  - `period` (120 boundaries, of 15): `windows` 1.1–1.2 against 1.1–1.2 µs (the
+    committed rewrite: 1.6); `cycle` for 100 days 1.51 against 0.99 ms; `read`,
+    `window` and `range` within 2%.
+  - `record` (109,500 entries, of 15), not changed: `open_edit` and `refund` within 1%;
+    `build_transaction` 2.3–2.8 against 2.7–3.0 µs with a stub `put_entry`. Book's
+    `put_entry` takes about 6.2 ms at this size (the startup probe entry below), so
+    the save as a whole stays within the noise.
+- CI for `4fd4afe` and `d924d9a` passed.
+
 ## Finish household/stock_flow.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0); the `[STOCK-FLOW]` answers

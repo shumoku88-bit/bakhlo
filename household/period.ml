@@ -70,8 +70,15 @@ let parse text =
   |> List.filter (fun line -> line <> "" && not (String.starts_with ~prefix:"#" line))
   |> read [] []
 
+(* Each preset's windows with its name. Written out rather than [pairs] then
+   [List.map]: building the pairs first read more simply but was slower
+   (docs/VERIFICATION.md, 2026-12-05). *)
 let windows presets =
-  List.concat_map (fun (name, dates) -> List.map (fun (a, b) -> (name, a, b)) (pairs dates)) presets
+  let rec named name = function
+    | a :: (b :: _ as rest) -> (name, a, b) :: named name rest
+    | [] | [ _ ] -> []
+  in
+  List.concat_map (fun (name, dates) -> named name dates) presets
 
 (* The cycle of a day: exactly one preset must cover it. *)
 

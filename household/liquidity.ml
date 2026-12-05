@@ -72,12 +72,15 @@ let current book ~measure coords =
       | None -> Error (Unknown_balance (locus, measure)))
     (Ok Z.zero) coords
 
-(* What a plan does to the chosen Loci: the net of its rows on them. *)
+(* What a plan does to the chosen Loci: the net of its rows on them.
+   String.equal, not List.mem: the polymorphic equality was slower
+   (docs/VERIFICATION.md, 2026-12-05). *)
 let net_on loci ~measure (plan : Book.plan) =
   if plan.measure <> measure then Z.zero
   else
     List.fold_left
-      (fun net (locus, amount) -> if List.mem locus loci then Z.add net amount else net)
+      (fun net (locus, amount) ->
+        if List.exists (String.equal locus) loci then Z.add net amount else net)
       Z.zero plan.changes
 
 (* The open plans that move the chosen Loci, through the horizon, as (day, net).
@@ -92,9 +95,10 @@ let coming plans ~net ~today ~horizon =
       else Ok ((plan.day, net) :: found))
     (Ok []) plans
 
-(* Plans on the same day become one point. *)
+(* Plans on the same day become one point. The table is sized for every
+   plan, so it never grows on the way. *)
 let by_day dated =
-  let days = Hashtbl.create 16 in
+  let days = Hashtbl.create (List.length dated) in
   let add (day, net) =
     Hashtbl.replace days day (Z.add net (Option.value ~default:Z.zero (Hashtbl.find_opt days day)))
   in

@@ -19,7 +19,11 @@ let shape (p : Book.plan) =
   { negative = side (-1); positive = side 1 }
 
 let same (a : Book.plan) (b : Book.plan) = a.measure = b.measure && shape a = shape b
-let by_day (a : Book.plan) (b : Book.plan) = compare (a.day, a.id) (b.day, b.id)
+
+(* By day, then by id. String.compare twice, not [compare] on the pairs: that
+   read more simply but was slower (docs/VERIFICATION.md, 2026-12-05). *)
+let by_day (a : Book.plan) (b : Book.plan) =
+  match String.compare a.day b.day with 0 -> String.compare a.id b.id | order -> order
 
 let series_of book source =
   let plans = Book.open_plans book in
