@@ -11,6 +11,16 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/liquidity.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- A throwaway program (not committed) ran the old and new `compute`, `code`, `message`,
+  `final_at_horizon` and `low_water` over a stub Book: 100,000 random questions (four
+  Loci, two Measures, some balances unknown, up to nine open plans, eight days for today
+  and the horizon, invalid ones included, zero to three chosen cells): 8,291 gave a path,
+  the rest a refusal; 0 differences. With 2,000 open plans, a year's path took 0.456 and
+  0.461 ms per call (old) against 0.571 and 0.541 ms (new).
+
 ## Finish household/income_expense.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

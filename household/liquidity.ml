@@ -58,76 +58,72 @@ let message = function
          settle it."
         plan due today
 
-let compute book ~today ~coords ~assumed_complete_through =
-  let horizon = assumed_complete_through in
-  if not (Day.is_valid today) then Error Bad_today
-  else if not (Day.is_valid horizon) then Error Bad_horizon
-  else if String.compare horizon today < 0 then Error Horizon_before_today
-  else if coords = [] then Error No_selection
-  else if List.length (List.sort_uniq compare coords) <> List.length coords then
-    Error Duplicate_selection
-  else
-    let measure = snd (List.hd coords) in
-    if List.exists (fun (_, m) -> m <> measure) coords then Error Mixed_measures
-    else
-      let selected = Hashtbl.create (List.length coords) in
-      List.iter (fun (locus, _) -> Hashtbl.add selected locus ()) coords;
-      let rec quantities total = function
-        | [] -> Ok total
-        | (locus, _) :: rest -> (
-            match Book.quantity book ~locus ~measure with
-            | Some q -> quantities (Z.add total q.amount) rest
-            | None -> Error (Unknown_balance (locus, measure)))
-      in
-      Result.bind (quantities Z.zero coords) (fun current_selected ->
-          let rec changes acc = function
-            | [] -> Ok acc
-            | (plan : Book.plan) :: rest ->
-                let net =
-                  if plan.measure <> measure then Z.zero
-                  else
-                    List.fold_left
-                      (fun sum (locus, amount) ->
-                        if Hashtbl.mem selected locus then Z.add sum amount else sum)
-                      Z.zero plan.changes
-                in
-                if Z.equal net Z.zero then changes acc rest
-                else if String.compare plan.day today < 0 then
-                  Error (Overdue { plan = plan.id; due = plan.day; today })
-                else if String.compare plan.day horizon > 0 then changes acc rest
-                else changes ((plan.day, net) :: acc) rest
-          in
-          Result.map
-            (fun dated ->
-              let buckets = Hashtbl.create (List.length dated) in
-              List.iter
-                (fun (day, net) ->
-                  let previous = Option.value ~default:Z.zero (Hashtbl.find_opt buckets day) in
-                  Hashtbl.replace buckets day (Z.add previous net))
-                dated;
-              let changes =
-                Hashtbl.fold (fun day net rows -> (day, net) :: rows) buckets []
-                |> List.sort (fun (left, _) (right, _) -> String.compare left right)
-              in
-              let rec build running acc = function
-                | [] -> List.rev acc
-                | (date, scheduled_change) :: rest ->
-                    let balance = Z.add running scheduled_change in
-                    build balance ({ date; scheduled_change; balance } :: acc) rest
-              in
-              {
-                as_of = today;
-                assumed_complete_through = horizon;
-                measure;
-                current_selected;
-                points = build current_selected [] changes;
-              })
-            (changes [] (Book.open_plans book)))
+let ( let* ) = Result.bind
+let check ok refusal = if ok then Ok () else Error refusal
 
-let final_at_horizon snapshot =
-  List.fold_left (fun _ (point : point) -> point.balance) snapshot.current_selected snapshot.points
-
-let low_water snapshot =
+(* The chosen cells added up today. A cell without a known balance refuses:
+   it is never read as zero. *)
+let current book ~measure coords =
   List.fold_left
-    (fun low (point : point) -> if Z.compare point.balance low < 0 then point.balance else low)
-    snapshot.current_selected snapshot.points
+    (fun total (locus, _) ->
+      let* total = total in
+      match Book.quantity book ~locus ~measure with
+      | Some q -> Ok (Z.add total q.amount)
+      | None -> Error (Unknown_balance (locus, measure)))
+    (Ok Z.zero) coords
+
+(* What a plan does to the chosen Loci: the net of its rows on them. *)
+let net_on loci ~measure (plan : Book.plan) =
+  if plan.measure <> measure then Z.zero
+  else
+    List.fold_left
+      (fun net (locus, amount) -> if List.mem locus loci then Z.add net amount else net)
+      Z.zero plan.changes
+
+(* The open plans that move the chosen Loci, through the horizon, as (day, net).
+   One already due before today refuses: it is not moved or settled here. *)
+let coming plans ~net ~today ~horizon =
+  List.fold_left
+    (fun found (plan : Book.plan) ->
+      let* found = found in
+      let net = net plan in
+      if Z.equal net Z.zero || plan.day > horizon then Ok found
+      else if plan.day < today then Error (Overdue { plan = plan.id; due = plan.day; today })
+      else Ok ((plan.day, net) :: found))
+    (Ok []) plans
+
+(* Plans on the same day become one point. *)
+let by_day dated =
+  let days = Hashtbl.create 16 in
+  let add (day, net) =
+    Hashtbl.replace days day (Z.add net (Option.value ~default:Z.zero (Hashtbl.find_opt days day)))
+  in
+  List.iter add dated;
+  List.sort
+    (fun (a, _) (b, _) -> String.compare a b)
+    (Hashtbl.fold (fun d n acc -> (d, n) :: acc) days [])
+
+let compute book ~today ~coords ~assumed_complete_through:horizon =
+  let* () = check (Day.is_valid today) Bad_today in
+  let* () = check (Day.is_valid horizon) Bad_horizon in
+  let* () = check (horizon >= today) Horizon_before_today in
+  let* measure = match coords with [] -> Error No_selection | (_, m) :: _ -> Ok m in
+  let* () =
+    check (List.length (List.sort_uniq compare coords) = List.length coords) Duplicate_selection
+  in
+  let* () = check (List.for_all (fun (_, m) -> m = measure) coords) Mixed_measures in
+  let* current_selected = current book ~measure coords in
+  let net = net_on (List.map fst coords) ~measure in
+  let* dated = coming (Book.open_plans book) ~net ~today ~horizon in
+  let walk balance (date, scheduled_change) =
+    let balance = Z.add balance scheduled_change in
+    (balance, { date; scheduled_change; balance })
+  in
+  let _, points = List.fold_left_map walk current_selected (by_day dated) in
+  Ok { as_of = today; assumed_complete_through = horizon; measure; current_selected; points }
+
+let final_at_horizon s =
+  match List.rev s.points with last :: _ -> last.balance | [] -> s.current_selected
+
+let low_water s =
+  List.fold_left (fun low (p : point) -> Z.min low p.balance) s.current_selected s.points

@@ -27,7 +27,6 @@
 変わるときは先に聞く。コミットの件名は`Finish <path>`、済んだら行を消す。
 済んだもの：`household/amount.ml`（`53255fd`）と`Finish`の件名のコミット。内側（household）から外側（tui）へ、小さいものから。
 
-- `household/liquidity.ml(i)`（183行）
 - `household/period.ml(i)`（255行）
 - `household/record.ml(i)`（305行）
 - `household/multicurrency_spend.ml(i)`（312行）
