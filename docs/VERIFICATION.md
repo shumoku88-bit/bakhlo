@@ -11,6 +11,18 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/transactions_flow.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- A throwaway program (not committed) ran the old and new `compute` over a stub Book:
+  3,000 synthetic books of up to 59 entries (1–3 effects, four Loci, two Measures,
+  amounts −1000..1000) and random windows: 0 differences in rows, totals, order or
+  moves. On 109,500 synthetic entries, a one-year window took 78.7 and 81.0 ms (old)
+  against 81.9 and 71.2 ms (new).
+- CI for `8c9a9b0` and `29a088d` passed, the Linux PTY lane included
+  ([run 47523986987](https://github.com/shumoku88-bit/bakhlo/actions/runs/47523986987),
+  [run 47524245393](https://github.com/shumoku88-bit/bakhlo/actions/runs/47524245393)).
+
 ## ASCII text skips the full-width table (2026-12-05)
 
 - A throwaway benchmark (not committed, this Intel Mac, 1,000,000 calls each) timed

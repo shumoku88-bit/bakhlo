@@ -21,11 +21,11 @@
 
 ## 仕上げ（AGENTS.mdの2026-12-05の決定）
 
-1ファイル（`.ml`と`.mli`の組）ずつ、`household/amount.ml`の形へ。書き直しは moko が読んでからコミットし、
-動きは変えない（前後の版を同じ入力で比べる）。コミットの件名は`Finish <path>`、済んだら行を消す。
+1ファイル（`.ml`と`.mli`の組）ずつ、`household/amount.ml`の形へ。書き直しは確かめてからコミット・pushまで進め、moko は
+あとから読む（2026-12-05）。動きは変えない（前後の版を同じ入力で比べ、速さも比べる）。答えや`.mli`の型が
+変わるときは先に聞く。コミットの件名は`Finish <path>`、済んだら行を消す。
 済んだもの：`household/amount.ml`（`53255fd`）と`Finish`の件名のコミット。内側（household）から外側（tui）へ、小さいものから。
 
-- `household/transactions_flow.ml(i)`（79行）
 - `household/query.ml(i)`（176行）
 - `household/income_expense.ml(i)`（149行）
 - `household/liquidity.ml(i)`（183行）
