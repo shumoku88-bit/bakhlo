@@ -21,6 +21,12 @@ and what ran with its result in `docs/VERIFICATION.md`, never here.
   hand with care. Fit parts by their types instead of glue helpers; name things for
   what the household means (not an earlier design); finish the parts nobody sees
   (tests, tools, file names); prefer removing to adding; one owner per rule.
+- User decision (2026-12-05): plain but carefully made, and not asserting itself, like
+  folk craft (民藝). Cute (small, gentle names, speaks through examples) and beautiful
+  (consistent shapes, each thing said once, nothing extra) at once. Do not play dumb, but
+  use cleverness delicately: it removes something (repetition, cases) and, once
+  understood, looks obvious rather than impressive. `household/amount.ml` (rewritten
+  that day) shows it.
 - User decision (2026-11-03): move toward literate programming in small readable
   pieces, using `household/amount.ml` as the first style example. Lead with concrete
   examples and the reasons for the design; keep examples executable in tests.
