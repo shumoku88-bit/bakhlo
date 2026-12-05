@@ -31,14 +31,6 @@ type summary = {
 type unresolved = { day : string; locus : string; measure : string; amount : Z.t }
 type t = { summaries : summary list; unresolved : unresolved list }
 
-(* A Locus's role; the first one listed counts. *)
-let role_of book =
-  let roles = Hashtbl.create 16 in
-  List.iter
-    (fun (locus, role) -> if not (Hashtbl.mem roles locus) then Hashtbl.add roles locus role)
-    (Book.roles book);
-  Hashtbl.find_opt roles
-
 (* Sums by name: adding food 1200, rent 80000 and food 300 leaves food 1500 and
    rent 80000, which [sorted] gives back in name order. *)
 let add table name amount =
@@ -54,7 +46,7 @@ let lines table = List.map (fun (locus, amount) -> { locus; amount }) (sorted ta
 let total lines = List.fold_left (fun t (l : line) -> Z.add t l.amount) Z.zero lines
 
 let compute book ~start ~stop =
-  let role = role_of book and settles_plan = Book.settles_plan book in
+  let role = Book.role_of book and settles_plan = Book.settles_plan book in
   let entries =
     List.filter (fun (e : Book.entry) -> start <= e.day && e.day < stop) (Book.entries book)
   in
@@ -99,7 +91,7 @@ let compute book ~start ~stop =
 type spending = { totals : (string * Z.t) list; partial : bool }
 
 let spending book =
-  let role = role_of book in
+  let role = Book.role_of book in
   fun entries ->
     let totals = Hashtbl.create 4 and partial = ref false in
     let count (p : Book.posting) =

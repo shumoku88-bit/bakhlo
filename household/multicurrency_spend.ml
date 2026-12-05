@@ -60,14 +60,6 @@ let message = function
 let ( let* ) = Result.bind
 let check ok refusal = if ok then Ok () else Error refusal
 
-(* A Locus's role; the first one listed counts. *)
-let role_of book =
-  let roles = Hashtbl.create 16 in
-  List.iter
-    (fun (locus, role) -> if not (Hashtbl.mem roles locus) then Hashtbl.add roles locus role)
-    (Book.roles book);
-  Hashtbl.find_opt roles
-
 (* Sums per Measure: [add] one amount, then [totals] in Measure order. *)
 module M = Map.Make (String)
 
@@ -103,7 +95,7 @@ let compute book ~start:start_day ~stop:end_exclusive =
   let* () = check (Day.is_valid start_day) Bad_start in
   let* () = check (Day.is_valid end_exclusive) Bad_end in
   let* () = check (start_day < end_exclusive) Empty_window in
-  let role = role_of book in
+  let role = Book.role_of book in
   let expense (p : Book.posting) = role p.locus = Some Book.T.Expense in
   let unknown (p : Book.posting) = role p.locus = None && Z.sign p.amount <> 0 in
   let entries =

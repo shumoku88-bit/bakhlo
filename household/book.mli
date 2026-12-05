@@ -93,6 +93,10 @@ val bounded_history_start : t -> locus:string -> measure:string -> string option
 
 val roles : t -> (string * T.role) list
 
+val role_of : t -> string -> T.role option
+(** A Locus's role, the first listed; [None] when it has none. Build it once per
+    book and ask it often: [let role = role_of book in ... role locus]. *)
+
 val role_refusal : t -> string -> string option
 (** Why a Locus cannot take an accounting role now: [suspense-no-role] for the
     unresolved holding Locus, [role-already-set] when it has one (a role classifies

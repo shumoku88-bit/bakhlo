@@ -793,6 +793,15 @@ let with_bounded_history t rows =
 (* ---- the other sections of book.txt ---- *)
 
 let roles t = (value t).roles
+
+let role_of t =
+  let table = Hashtbl.create 16 in
+  let keep_first (locus, role) =
+    if not (Hashtbl.mem table locus) then Hashtbl.add table locus role
+  in
+  List.iter keep_first (roles t);
+  Hashtbl.find_opt table
+
 let attention t = ((value t).items, (value t).closes)
 
 let set_section t change =

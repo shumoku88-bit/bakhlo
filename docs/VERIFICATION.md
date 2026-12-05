@@ -11,6 +11,11 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## One role lookup in Book (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0). The two copies moved
+  into `Book.role_of` unchanged (the first listed role counts, as `List.assoc_opt`).
+
 ## Finish household/multicurrency_spend.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0); the `[MULTICURRENCY]`
