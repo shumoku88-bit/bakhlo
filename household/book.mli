@@ -103,7 +103,11 @@ val role_refusal : t -> string -> string option
     derived views and is never replaced). [None] when it can. *)
 
 val attention : t -> T.item list * T.close list
+
 val format : t -> string -> Z.t -> string
+(** An amount at its Measure's scale: with usd at scale 2, [format book "usd" 1250] is
+    ["12.50"]. Only for a Measure of the book; any other is a caller's bug
+    ([Invalid_argument]). *)
 
 val parse_amount : t -> measure:string -> string -> (Z.t, string) result
 (** Positive exact decimal or arithmetic input (+, -, *, /, parentheses) at the

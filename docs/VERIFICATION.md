@@ -11,6 +11,31 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/book.ml (2026-12-05)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0), `book_cold_reload_tests`
+  included.
+- A throwaway program (not committed) ran the old and new Book, with the real Book_txt,
+  Amount and Day, on 20,000 random book.txt texts or empty books (exchanges with and
+  without keys, taken and ambiguous legs, reversals, plans paid and cancelled,
+  zero-origin, openings, bounded history, anchors): 9,210 loaded, the rest refused alike.
+  On those, 113,111 random changes (every `change`, `with_bounded_history`; 36,736
+  accepted) and then every query (entries, plans, Loci, quantities, `format`,
+  `parse_*`, `daily_pace`, `pools_at_end_of_days`, `past_paces`, `day_activities`,
+  `settles_plan`, `pool_candidates`): 2,995,273 answers, 0 differences. Every refusal
+  the changes can give came up but `plan-payment-missing` (book.txt refuses its cause).
+  With the source leg read before the destination, the same run found 61 differences.
+- Timing on the startup probe's 109,500-entry book, medians (ms, old against new):
+  reading the whole book.txt 1,040.8 against 1,033.2 (of seven); `of_txt` 127.4 against
+  124.5, `past_paces` for 31 days 9.62 against 9.56, `pool_candidates` 6.92 against
+  6.87 (of 15); `put_entry` 4.65 against 4.78, `pools_at_end_of_days` 8.35 against
+  8.72, `day_activities` 26.1 against 26.3 (of nine). The old Book against itself moved
+  up to 3% (`of_txt`) and 4.5% (`past_paces`). `daily_pace` stays 4–8% slower, 1.5
+  against 1.6 µs a call (once per screen). Sharing each TX's Effects list made
+  `past_paces` and `day_activities` 7–15% slower; gathering in reverse made `of_txt`
+  4–7% slower; both were dropped.
+- CI for `540f24a` and `5d8d577` passed.
+
 ## Speed back where the rewrites lost it (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0). Each file was compared
