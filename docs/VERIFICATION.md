@@ -23,6 +23,8 @@ human acceptance and P7/power loss apart. What changed and why is that commit's 
   `2/0\t`) was refused as `division-by-zero` and is now `invalid-amount`. Both refuse.
 - Latest-data check: not executed (no amount the household typed can tell more than
   the comparison).
+- CI for `53255fd` passed, the Linux PTY lane included
+  ([run 47520960175](https://github.com/shumoku88-bit/bakhlo/actions/runs/47520960175)).
 
 ## An empty preset name is refused (2026-12-05)
 
