@@ -27,6 +27,11 @@ and what ran with its result in `docs/VERIFICATION.md`, never here.
   use cleverness delicately: it removes something (repetition, cases) and, once
   understood, looks obvious rather than impressive. `household/amount.ml` (rewritten
   that day) shows it.
+- User decision (2026-12-05): where the plain form is slower, speed wins. Time a rewrite
+  against the version before it at about 109,500 entries (or the size the screen really
+  meets); slower beyond the noise (about 5%) means the faster form, with a short comment
+  saying what was given up and pointing to `docs/VERIFICATION.md` for the numbers. First
+  look for a form that is both plain and fast.
 - User decision (2026-11-03): move toward literate programming in small readable
   pieces, using `household/amount.ml` as the first style example. Lead with concrete
   examples and the reasons for the design; keep examples executable in tests.
