@@ -11,6 +11,12 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish household/bakhlo_household.ml (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0). Only the order of the
+  module aliases and their comments changed; nothing to compare or time.
+- CI for `d93f86d` passed.
+
 ## Finish household/book.ml (2026-12-05)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0), `book_cold_reload_tests`
