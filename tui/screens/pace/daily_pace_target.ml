@@ -14,7 +14,6 @@ let pace_on_target (plan : Pace.plan) =
   match List.rev plan.path with last :: _ -> last | [] -> Z.zero
 
 let shift day n = match Day.shift_days day n with Ok d -> Some d | Error _ -> None
-let valid_date date = Day.normalize date = Ok date
 
 (* Editing state is ephemeral; nothing here is saved. *)
 
@@ -106,12 +105,7 @@ let update ~book ~pace t (input : Ui_input.input) =
 
 (* Painting *)
 
-let weekday date =
-  match Day.weekday date with
-  | Ok i -> List.nth [ "Mon"; "Tue"; "Wed"; "Thu"; "Fri"; "Sat"; "Sun" ] i
-  | Error _ -> ""
-
-let short_date date = String.sub date 5 (String.length date - 5) ^ " " ^ weekday date
+let short_date date = Day_text.month_day date ^ " " ^ Day_text.weekday date
 
 (* Resample [path] at [count] evenly spaced positions, interpolating between
    days. Presentation only: plotted values never feed back into the plan. *)
@@ -264,8 +258,8 @@ let body_rows ~width_of ~width ~capacity ~book ~pace t =
     match pace with
     | Ok p when t.date <> "" -> (
         match Pace.resolve_date p t.date with
-        | Ok date when valid_date date ->
-            (if date = t.date then "  " else "  → " ^ date ^ " ") ^ weekday date
+        | Ok date when Day.is_valid date ->
+            (if date = t.date then "  " else "  → " ^ date ^ " ") ^ Day_text.weekday date
         | _ -> "")
     | _ -> ""
   in

@@ -97,9 +97,7 @@ let submit_editing (env : Screen.env) submitted =
   match Day.normalize (text "date") with
   | Error _ -> refuse (tr "Invalid date (YYYY-MM-DD).")
   | Ok canon_day -> (
-      if not (Day.is_valid canon_day) then
-        refuse (tr "Enter a real calendar date in YYYY-MM-DD form.")
-      else if not (valid_token src_locus) then
+      if not (valid_token src_locus) then
         refuse (tr "Source Locus must be a nonempty single-line token.")
       else if not (valid_token dst_locus) then
         refuse (tr "Destination Locus must be a nonempty single-line token.")

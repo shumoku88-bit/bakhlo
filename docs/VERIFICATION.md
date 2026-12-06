@@ -11,6 +11,22 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## One date check and one short date (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- Five local "already canonical and real" checks became `Day.is_valid`; on 3,000,000 random
+  texts (half shaped YYYY-MM-DD, half pieced from digits, separators, fullwidth digits and
+  junk) `Day.is_valid s` and `Day.normalize s = Ok s` agreed every time, and no normalized
+  text failed `Day.is_valid`, so the re-checks after `normalize` in the Attention, Exchange,
+  Scheduled and `Edit_flow` paths could never refuse and were removed.
+- The old helpers (three `short_date`s, two weekday names, the five checks, `Edit_flow.date`)
+  were copied beside `Day_text.month_day`, `Day_text.weekday`, `Day.is_valid` and the new
+  `Edit_flow.date` and asked the same 2,000,000 random texts (790,185 real days):
+  11,580,371 answers, 0 differences.
+- Per call on 1,000 real days: the date check 860 ns before, 135 ns now (one parse instead of
+  a parse, a print and a second check); the weekday name 280 ns both.
+- CI for `93ca3bf` passed.
+
 ## Edit_flow asks small questions (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

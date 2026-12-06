@@ -257,10 +257,7 @@ let submit (env : Screen.env) t submitted =
           | 2 -> (
               match Day.normalize due_date with
               | Error _ -> Error (tr "Invalid date (YYYY-MM-DD).")
-              | Ok canon_day ->
-                  if not (Day.is_valid canon_day) then
-                    Error (tr "Enter a real calendar date in YYYY-MM-DD form.")
-                  else Ok (Att.Due_on canon_day))
+              | Ok canon_day -> Ok (Att.Due_on canon_day))
           | _ -> Ok Att.No_due_date
         in
         match due with

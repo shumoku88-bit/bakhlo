@@ -66,11 +66,6 @@ type t = {
 
 type outcome = Updated of t | Closed | Publish of B.plan list * string
 
-let valid_date date =
-  match Day.normalize date with
-  | Ok canonical -> canonical = date && Day.is_valid canonical
-  | Error _ -> false
-
 let default_through day = match Day.shift_months day 6 with Ok target -> target | Error _ -> day
 
 (* A monitored cadence preselects the choice; other month counts have no form. *)
@@ -93,7 +88,7 @@ let create ?cadence_months ?observed_at ~book ~base_revision ~source () =
     | Some selected when cadence_months <> None -> (
         match observed_at with
         | None -> Error "An explicit observation date is required to extend a monitored plan."
-        | Some observed_at when valid_date observed_at ->
+        | Some observed_at when Day.is_valid observed_at ->
             Ok
               {
                 book;
@@ -181,7 +176,7 @@ let horizon_limit ~cadence_months ~source_day = function
 let extend_limit t e =
   match e.horizon with
   | 3 ->
-      if not (valid_date e.custom) then Error "Enter a real Gregorian date (YYYY-MM-DD)."
+      if not (Day.is_valid e.custom) then Error "Enter a real Gregorian date (YYYY-MM-DD)."
       else if e.custom <= e.observed_at then
         Error "Fill limit must be strictly after the observation date."
       else if e.custom <= t.source.day then
@@ -307,7 +302,7 @@ let accept_resolution ~new_id t e text =
   | None -> Updated t
   | Some limit -> (
       let message =
-        if not (valid_date text) then Some "Enter a real Gregorian date (YYYY-MM-DD)."
+        if not (Day.is_valid text) then Some "Enter a real Gregorian date (YYYY-MM-DD)."
         else if text < e.observed_at then
           Some "Resolved date must not precede the observation date."
         else if text >= limit then Some "Resolved date must be before the fill limit."
@@ -394,7 +389,7 @@ let generate_occurrences ~new_id ~source ~cadence ~through_day =
 let validate_and_generate ~new_id t =
   let through_day = text t "through" in
   let cadence = selected_cadence t in
-  if not (valid_date through_day) then Error "Enter a real Gregorian date (YYYY-MM-DD)."
+  if not (Day.is_valid through_day) then Error "Enter a real Gregorian date (YYYY-MM-DD)."
   else if through_day <= t.source.day then
     Error "Through date must be strictly later than source date."
   else

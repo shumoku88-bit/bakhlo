@@ -329,7 +329,7 @@ let render_report_lines ~width ~width_of ~book ~report ~today ~comparison =
 (* Compare view: the last N windows of the same kind side by side. Rows are the
    answers; columns are windows. Measures stay separate (one block per Measure). *)
 let short_window (period : period) =
-  if String.length period.start_day >= 10 then String.sub period.start_day 5 5 ^ "→"
+  if String.length period.start_day >= 10 then Day_text.month_day period.start_day ^ "→"
   else period.label
 
 let render_compare_lines ~width ~width_of ~book ~today ~reports =
@@ -381,8 +381,7 @@ let render_compare_lines ~width ~width_of ~book ~today ~reports =
   in
   let header =
     (O.Heading, Printf.sprintf "Compare: %d window(s) of this kind" n)
-    :: ( O.Chrome,
-         "Window starts: " ^ String.concat "  " (List.map (fun day -> String.sub day 5 5) starts) )
+    :: (O.Chrome, "Window starts: " ^ String.concat "  " (List.map Day_text.month_day starts))
     :: (O.Plain, "  " ^ O.pad ~width_of label_w "" ^ " " ^ String.concat " " header_cells)
     :: [ (O.Plain, "") ]
   in

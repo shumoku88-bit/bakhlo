@@ -402,11 +402,6 @@ let display_locus ~book token =
 let description (entry : B.entry) =
   match entry.memo with None | Some "" -> "(no description)" | Some text -> O.visible text
 
-let weekday_name day =
-  match Day.weekday day with
-  | Ok index -> [| "Mon"; "Tue"; "Wed"; "Thu"; "Fri"; "Sat"; "Sun" |].(index mod 7)
-  | Error _ -> ""
-
 (* LOAM detailRawLines: date, Effects with label and exact amount, blank,
    description and ID. Bakhlo then keeps the entry's other retained facts
    (original amount, reversal, Merchant, exchange, completed Scheduled). *)
@@ -751,7 +746,7 @@ let frame ~width_of ~width ~height ~focused ~title ~bottom rows =
    day's EXPENSE total. The amount is never cut: a narrower list drops the count
    first and the total last. *)
 let day_header ~width_of ~width (group : group) =
-  let left = group.day ^ match weekday_name group.day with "" -> "" | name -> " " ^ name in
+  let left = group.day ^ match Day_text.weekday group.day with "" -> "" | name -> " " ^ name in
   let count =
     match List.length group.entries with 1 -> "1 entry" | n -> Printf.sprintf "%d entries" n
   in

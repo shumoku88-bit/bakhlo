@@ -20,7 +20,7 @@ let label period w =
   match period with
   | Act.All -> "All time"
   | Act.Today -> (
-      match Act.weekday_name w.start_day with "" -> w.start_day | name -> w.start_day ^ " " ^ name)
+      match Day_text.weekday w.start_day with "" -> w.start_day | name -> w.start_day ^ " " ^ name)
   | Act.Month -> String.sub w.start_day 0 7
   | Act.Year -> String.sub w.start_day 0 4
   | Act.Cycle -> w.start_day ^ " .. " ^ last_day w

@@ -44,9 +44,6 @@ let create () =
     pending = None;
   }
 
-let canonical_day day =
-  match Day.normalize day with Ok normalized -> normalized = day | Error _ -> false
-
 let parse_presets text =
   Result.map_error
     (fun _ -> "Malformed boundary-presets.tsv; named presets are unavailable.")
@@ -81,7 +78,7 @@ let member_window presets name start_day end_day =
   | Some dates -> List.mem (start_day, end_day) (windows dates)
 
 let month_window day =
-  if not (canonical_day day) then None
+  if not (Day.is_valid day) then None
   else
     match Day.parts day with
     | Error _ -> None
@@ -171,7 +168,7 @@ let query (env : Screen.env) t =
            "Preset %s has no window with these dates; edit the dates, press m, or switch source."
            name)
   | Calendar_month | Named _ | Custom -> (
-      if not (canonical_day t.start_day && canonical_day t.end_day && t.start_day < t.end_day) then
+      if not (Day.is_valid t.start_day && Day.is_valid t.end_day && t.start_day < t.end_day) then
         refuse "Enter canonical real Start and End dates, with Start earlier than End (exclusive)."
       else
         match
@@ -247,7 +244,7 @@ let edit t value =
 
 let shift_month (env : Screen.env) delta t =
   let base =
-    if canonical_day t.start_day then t.start_day
+    if Day.is_valid t.start_day then t.start_day
     else match month_window env.today with Some (start_day, _) -> start_day | None -> ""
   in
   match Day.shift_months base delta with

@@ -316,18 +316,17 @@ let make_plan ~book ~measure catalog roles template (parsed : parsed) =
 (* A leading date word (2026-10-18, 10-18 or 10/18) once a separator follows it. *)
 type dated = { word : string; lead : string; date : string option; body : string }
 
-let valid_iso iso = Day.normalize iso = Ok iso
 let pad2 s = if String.length s = 1 then "0" ^ s else s
 
 let resolve_date ~today word =
   match List.concat_map (String.split_on_char '/') (String.split_on_char '-' word) with
   | [ y; m; d ] ->
       let iso = y ^ "-" ^ pad2 m ^ "-" ^ pad2 d in
-      if valid_iso iso then Some iso else None
+      if Day.is_valid iso then Some iso else None
   | [ m; d ] -> (
       let in_year year =
         let iso = year ^ "-" ^ pad2 m ^ "-" ^ pad2 d in
-        if valid_iso iso then Some iso else None
+        if Day.is_valid iso then Some iso else None
       in
       let year = String.sub today 0 (min 4 (String.length today)) in
       let previous () =
@@ -554,7 +553,6 @@ let surface (width, height) =
 let name_of t token =
   match List.assoc_opt token t.catalog with Some l when l <> "" -> l | _ -> token
 
-let short_date d = if String.length d > 5 then String.sub d 5 (String.length d - 5) else d
 let grouped ~book t q = Book_display.format_money book t.measure q
 
 let describe ~book t plan =
@@ -592,7 +590,7 @@ let view ~book ~width_of ~width ~height t =
       String.length date >= 4
       && String.length t.today >= 4
       && String.sub date 0 4 = String.sub t.today 0 4
-    then short_date date
+    then Day_text.month_day date
     else date
   in
   let head = " " ^ shown ^ "  " in
@@ -620,7 +618,7 @@ let view ~book ~width_of ~width ~height t =
         List.map
           (fun (i, (k : known)) ->
             row (i = chosen) k.description
-              (Printf.sprintf "%d×  last %s" k.uses (short_date k.last_used)))
+              (Printf.sprintf "%d×  last %s" k.uses (Day_text.month_day k.last_used)))
           (window options chosen list_rows)
     else
       let options = templates ~book t in
@@ -641,7 +639,7 @@ let view ~book ~width_of ~width ~height t =
           List.map
             (fun (i, x) ->
               row (i = chosen) (template_text ~book t x)
-                (Printf.sprintf "%d×  last %s" x.uses (short_date x.last_used)))
+                (Printf.sprintf "%d×  last %s" x.uses (Day_text.month_day x.last_used)))
             (window options chosen (list_rows - 3))
       in
       [ row true (describe ~book t plan) ""; muted ("   " ^ status) ]

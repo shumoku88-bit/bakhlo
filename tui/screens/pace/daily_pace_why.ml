@@ -12,9 +12,6 @@ let support_text book (coordinate : B.coordinate) =
   | Some { support = Counted _; _ } -> "observed"
   | None -> "unsupported"
 
-let short_date date =
-  if String.length date > 5 then String.sub date 5 (String.length date - 5) else date
-
 let lines ~width_of ~width ~book (p : B.daily_pace) =
   let fmt q = Book_display.format_money book p.measure q in
   let locus (c : B.coordinate) = c.locus in
@@ -47,7 +44,7 @@ let lines ~width_of ~width ~book (p : B.daily_pace) =
     List.map
       (fun (id, q, plan) ->
         let day = match plan with Some (plan : B.plan) -> plan.day | None -> "" in
-        ( short_date day ^ "  " ^ payee id plan,
+        ( Day_text.month_day day ^ "  " ^ payee id plan,
           fmt q,
           if day <> "" && day < p.observed_at then "overdue, still open" else "" ))
       deductions

@@ -12,7 +12,7 @@ let with_text t id value = { t with form = Form.set_text t.form id value }
 let with_notice t notice = { t with form = Form.set_notice t.form notice }
 let edit t = { preview = false; scroll = 0; form = Form.set_focused (Form.set_notice t.form "") 0 }
 let open_preview t = { preview = true; scroll = 0; form = Form.set_notice t.form "" }
-let date text = match Day.normalize text with Ok day when Day.is_valid day -> Some day | _ -> None
+let date text = Result.to_option (Day.normalize text)
 
 let viewport ~dimensions:(width, height) ~width_of rows t =
   let rows = List.concat_map (O.wrap_text ~width_of (max 1 (width - 6))) rows in

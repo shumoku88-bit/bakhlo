@@ -60,9 +60,6 @@ val set_window : period -> focus_day:string -> t -> t
 val period_name : period -> string
 (** The name the period bar and the picker show. *)
 
-val weekday_name : string -> string
-(** "Mon" .. "Sun"; empty for a date that does not parse. *)
-
 val set_scope : scope -> t -> t
 (** The scope of the current render, kept for a drill return. *)
 

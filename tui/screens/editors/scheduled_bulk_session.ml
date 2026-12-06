@@ -24,11 +24,6 @@ type outcome = Updated of t | Closed | Publish of B.plan list * string
 
 module Sch = Bakhlo_household.Schedule
 
-let valid_date date =
-  match Day.normalize date with
-  | Ok canonical -> canonical = date && Day.is_valid canonical
-  | Error _ -> false
-
 let matching_candidates book (source : B.plan) =
   Result.map_error
     (fun _ -> "Source is no longer a current-open Scheduled plan.")
@@ -86,8 +81,8 @@ let eligible session =
 
 let validate_parameters session =
   let from_day = text session "from" and through_day = text session "through" in
-  if not (valid_date from_day) then Error "Enter a real YYYY-MM-DD start date."
-  else if through_day <> "" && not (valid_date through_day) then
+  if not (Day.is_valid from_day) then Error "Enter a real YYYY-MM-DD start date."
+  else if through_day <> "" && not (Day.is_valid through_day) then
     Error "Enter a real YYYY-MM-DD end date, or leave it empty."
   else if through_day <> "" && through_day < from_day then
     Error "End date must not precede start date."
