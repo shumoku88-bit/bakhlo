@@ -2,7 +2,7 @@ open Ui_render
 
 let tr = Ui_text.tr
 
-let bonsai_silhouette =
+let bonsai =
   [
     "               .:;;;:.";
     "          .:;;;;;::;;;;:.";
@@ -15,59 +15,37 @@ let bonsai_silhouette =
     "       \\___________/";
   ]
 
-let center_line ~width ~width_of text =
-  let w = width_of text in
-  let pad = max 0 ((width - w) / 2) in
-  clip_text ~width_of (max 0 width) (String.make pad ' ' ^ text)
+let entrances =
+  [ ("r", "Record"); ("s", "Scheduled"); ("a", "Actual"); ("b", "Balances"); ("d", "Daily Pace") ]
 
-let bonsai_home_lines ~width ~height ~width_of ~today =
-  let tree_width = 32 in
-  let capacity = max 0 height in
-  let show_art = width >= tree_width && capacity >= 20 in
-  let roomy = capacity >= 13 in
-  let tree_rows =
-    if not show_art then [ (Heading, center_line ~width ~width_of "bakhlo") ]
-    else
-      let rows =
-        List.mapi
-          (fun i line ->
-            let style = if i >= 7 then Chrome else Bonsai in
-            (style, center_line ~width ~width_of line))
-          bonsai_silhouette
-      in
-      rows @ [ (Plain, ""); (Heading, center_line ~width ~width_of "bakhlo") ]
+(* The tree, the name, today and the entrances, a third of the way down. Each part
+   drops to its short form as the terminal shrinks. *)
+let lines ~width ~height ~width_of ~today =
+  let height = max 0 height in
+  let blank = (Plain, "") in
+  let row style text =
+    let pad = max 0 ((width - width_of text) / 2) in
+    (style, clip_text ~width_of (max 0 width) (String.make pad ' ' ^ text))
   in
-  let date_rows =
-    if roomy then [ (Plain, ""); (Status, center_line ~width ~width_of today); (Plain, "") ]
-    else [ (Status, center_line ~width ~width_of today) ]
+  let tree =
+    if width >= 32 && height >= 20 then
+      List.mapi (fun i line -> row (if i >= 7 then Chrome else Bonsai) line) bonsai @ [ blank ]
+    else []
   in
-  let entrances =
-    [
-      ("r", tr "Record");
-      ("s", tr "Scheduled");
-      ("a", tr "Actual");
-      ("b", tr "Balances");
-      ("d", tr "Daily Pace");
-    ]
-  in
-  let menu_rows =
-    if capacity >= 8 then
+  let date = if height >= 13 then [ blank; row Status today; blank ] else [ row Status today ] in
+  let menu =
+    if height >= 8 then
       List.map
-        (fun (key, label) ->
-          let text = Printf.sprintf "  %s   %-14s" key label in
-          (Entrance, center_line ~width ~width_of text))
+        (fun (key, label) -> row Entrance (Printf.sprintf "  %s   %-14s" key (tr label)))
         entrances
     else
-      let compact = [ "r Record     s Scheduled"; "a Actual     b Balances"; "d Daily Pace" ] in
-      List.map (fun line -> (Entrance, center_line ~width ~width_of line)) compact
+      List.map (row Entrance)
+        [ "r Record     s Scheduled"; "a Actual     b Balances"; "d Daily Pace" ]
   in
-  let body = tree_rows @ date_rows @ menu_rows in
-  let top_pad = max 0 ((capacity - List.length body) / 3) in
-  let padded = List.init top_pad (fun _ -> (Plain, "")) @ body in
-  let visible_body = List.filteri (fun i _ -> i < capacity) padded in
-  let bottom_pad = max 0 (capacity - List.length visible_body) in
-  let full_body = visible_body @ List.init bottom_pad (fun _ -> (Plain, "")) in
-  List.map (fun (style, text) -> (style, clip_text ~width_of (max 0 width) text)) full_body
+  let body = tree @ [ row Heading "bakhlo" ] @ date @ menu in
+  let top = max 0 ((height - List.length body) / 3) in
+  List.init height (fun i ->
+      if i < top then blank else Option.value (List.nth_opt body (i - top)) ~default:blank)
 
 type t = unit
 
@@ -92,7 +70,7 @@ let view (env : Screen.env) (geometry : Screen.geometry) () =
   {
     Screen.title = tr "Home";
     subtitle = Screen.Default;
-    rows = lazy (bonsai_home_lines ~width ~height ~width_of:geometry.width_of ~today:env.today);
+    rows = lazy (lines ~width ~height ~width_of:geometry.width_of ~today:env.today);
     footer = [ " [Enter] actual   [i] attention" ^ badge; " [Space] commands   [q] quit" ];
     overlay = None;
     cursor = None;

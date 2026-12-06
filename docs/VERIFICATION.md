@@ -11,6 +11,16 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/home (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old and new Home rows were drawn side by side at every width -2 to 140 and height -2 to
+  60, for four dates (ordinary, empty, fullwidth, too long to fit) and two width functions
+  (bytes; ASCII one cell, others two): 72,072 screens, 0 differences. Placing the body half
+  way down instead of a third gave 57,744 differences.
+- At 120×40 the rows take 18–21 µs, against 35–38 µs before: each row is clipped once now.
+- CI for `44045b6` passed.
+
 ## One scroll step in Report_frame (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
