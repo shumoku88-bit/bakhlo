@@ -1,7 +1,10 @@
+(* A byte inside a UTF-8 scalar, after its first byte. *)
+let continues value n = Char.code value.[n] land 0xc0 = 0x80
+
 let backspace value =
   if value = "" then value
   else
-    let rec start n = if n > 0 && Char.code value.[n] land 0xc0 = 0x80 then start (n - 1) else n in
+    let rec start n = if n > 0 && continues value n then start (n - 1) else n in
     String.sub value 0 (start (String.length value - 1))
 
 let position ~value = function
@@ -13,9 +16,7 @@ let move ~value ~cursor step =
   if step < 0 then String.length (backspace (String.sub value 0 at))
   else if at = String.length value then at
   else
-    let rec after n =
-      if n < String.length value && Char.code value.[n] land 0xc0 = 0x80 then after (n + 1) else n
-    in
+    let rec after n = if n < String.length value && continues value n then after (n + 1) else n in
     after (at + 1)
 
 let insert ~value ~cursor text =

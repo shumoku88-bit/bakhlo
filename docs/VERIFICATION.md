@@ -11,6 +11,22 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/kit (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- One throwaway driver over the kit's `.mli` functions (`Line_edit`, `Ui_render` clipping,
+  wrapping and input text, `Ui_panel.frame`/`frame_rows`, `Ui_form` rendering, six keys of
+  `handle_input` per form and its getters, `Ui_overlay.form`/`form_fits`/`centered`) was built
+  against the old (HEAD) and the new kit and run on three seeds: random text with malformed
+  UTF-8 and control characters, forms with focus and selections out of range, 1,440,000
+  answers, 0 differences. Dropping `+ count` from the new `cycle` gave 2,654 differences in
+  480,000.
+- Three runs each over 2,000 forms × 30 (old against new, ms): `visible` 38.5/38.5/38.5 against
+  38.2/38.9/40.5, `handle_input` 3.4/3.6/3.4 against 3.5/3.8/3.3, `render_rows`
+  1,080/1,106/1,047 against 1,084/1,079/1,060, `Ui_overlay.form` 2,029/2,054/2,026 against
+  2,108/2,035/2,044.
+- CI for `1996360` passed.
+
 ## Finish test/ and cli/test/ (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0). Only `test/` changed; every

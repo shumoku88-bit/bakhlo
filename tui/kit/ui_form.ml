@@ -22,6 +22,20 @@ type t = {
 
 type event = Updated of t | Submit of t | Cancel
 
+(* The [i]th of [xs], if there is one. *)
+let nth xs i = if i < 0 then None else List.nth_opt xs i
+
+(* The position of the field [fid] in [fields]; their count when absent. *)
+let index_of fid fields =
+  let rec find i = function
+    | [] -> i
+    | (f : field) :: _ when f.id = fid -> i
+    | _ :: rest -> find (i + 1) rest
+  in
+  find 0 fields
+
+(* One step around a ring of [count] choices. *)
+let cycle ~count i delta = (i + delta + count) mod count
 let id t = t.id
 let payload t = t.payload
 let title t = t.title
@@ -55,9 +69,7 @@ let get_choice t fid =
 
 let get_choice_value t fid =
   match get_field t fid with
-  | Some { kind = Choice { options; selected }; _ } ->
-      if selected >= 0 && selected < List.length options then Some (List.nth options selected)
-      else None
+  | Some { kind = Choice { options; selected }; _ } -> nth options selected
   | _ -> None
 
 let set_choice t fid sel =
@@ -73,9 +85,7 @@ let get_button t fid =
 
 let get_selected_button t =
   match List.find_opt (fun f -> match f.kind with Buttons _ -> true | _ -> false) t.fields with
-  | Some { kind = Buttons { buttons; selected }; _ } ->
-      if selected >= 0 && selected < List.length buttons then Some (List.nth buttons selected)
-      else None
+  | Some { kind = Buttons { buttons; selected }; _ } -> nth buttons selected
   | _ -> None
 
 let text_field ~id ~label ?(value = "") ?(placeholder = "") () =
@@ -97,9 +107,7 @@ let action_buttons ?(id = "action") ?(confirm = "Confirm") ?(cancel = "Cancel") 
 let create ~id ?(payload = "") ~title ?(summary = []) ?(fields = []) ?(notice = "") () =
   { id; payload; title; summary; fields; focused = 0; cursor = None; notice }
 
-let focused_field t =
-  if t.focused >= 0 && t.focused < List.length t.fields then Some (List.nth t.fields t.focused)
-  else None
+let focused_field t = nth t.fields t.focused
 
 let is_focused_on_text t =
   match focused_field t with Some { kind = Text _; _ } -> true | _ -> false
@@ -117,27 +125,18 @@ let primary_button t =
   let rec find = function
     | [] -> None
     | { kind = Buttons { buttons; selected }; _ } :: _ -> (
-        if selected >= 0 && selected < List.length buttons then Some (List.nth buttons selected)
-        else match buttons with b :: _ -> Some b | [] -> None)
+        match nth buttons selected with Some b -> Some b | None -> nth buttons 0)
     | _ :: rest -> find rest
   in
   find t.fields
 
-let find_field_index t fid =
-  let rec find idx = function
-    | [] -> idx
-    | (f : field) :: _ when f.id = fid -> idx
-    | _ :: rest -> find (idx + 1) rest
-  in
-  find 0 t.fields
+let find_field_index t fid = index_of fid t.fields
 
 let handle_input t (input : Ui_input.input) : event =
   let count = List.length t.fields in
   let move_focus delta =
     if count = 0 then Updated t
-    else
-      let next = (t.focused + delta + count) mod count in
-      Updated { t with focused = next; cursor = None }
+    else Updated { t with focused = cycle ~count t.focused delta; cursor = None }
   in
   let primary () =
     match primary_button t with Some (b : button) when b.is_cancel -> Cancel | _ -> Submit t
@@ -154,59 +153,39 @@ let handle_input t (input : Ui_input.input) : event =
       match focused_field t with
       | None -> ( match input with `Key (`Enter, []) -> Submit t | _ -> Updated t)
       | Some (field : field) -> (
-          match field.kind with
-          | Text { value; _ } -> (
-              match input with
-              | `Key (`Arrow `Up, []) -> move_focus (-1)
-              | `Key (`Arrow `Down, []) -> move_focus 1
-              | `Key (`Enter, []) -> enter ()
-              | `Key (key, []) -> (
-                  (* Every input box edits its line alike (Line_edit.edit). *)
-                  match Line_edit.edit ~value ~cursor:t.cursor key with
-                  | Some (updated, cursor) ->
-                      let notice = if updated = value then t.notice else "" in
-                      Updated (set_text { t with notice; cursor } field.id updated)
-                  | None -> Updated t)
-              | _ -> Updated t)
-          | Choice { options; selected } -> (
-              let n = List.length options in
-              let change_choice delta =
-                if n = 0 then Updated t
-                else
-                  let sel = (selected + delta + n) mod n in
-                  Updated (set_choice t field.id sel)
-              in
-              match input with
-              | `Key (`Arrow `Up, []) -> move_focus (-1)
-              | `Key (`Arrow `Down, []) -> move_focus 1
-              | `Key ((`Arrow `Left | `ASCII 'h'), []) -> change_choice (-1)
-              | `Key ((`Arrow `Right | `ASCII 'l'), []) | `Key (`ASCII ' ', []) -> change_choice 1
-              | `Key (`Enter, []) -> enter ()
-              | _ -> Updated t)
-          | Buttons { buttons; selected } -> (
-              let n = List.length buttons in
-              let change_button delta =
-                if n = 0 then Updated t
-                else
-                  let sel = (selected + delta + n) mod n in
-                  let updated =
-                    update_field t field.id (function
-                      | Buttons b -> Buttons { b with selected = sel }
-                      | other -> other)
-                  in
-                  Updated updated
-              in
-              match input with
-              | `Key (`Arrow `Up, []) -> move_focus (-1)
-              | `Key (`Arrow `Down, []) -> move_focus 1
-              | `Key ((`Arrow `Left | `ASCII 'h'), []) -> change_button (-1)
-              | `Key ((`Arrow `Right | `ASCII 'l'), []) -> change_button 1
-              | `Key (`Enter, []) ->
-                  if selected >= 0 && selected < n then
-                    let (btn : button) = List.nth buttons selected in
-                    if btn.is_cancel then Cancel else Submit t
-                  else Submit t
-              | _ -> Updated t)))
+          (* Left and right go round a choice or the buttons. *)
+          let step delta =
+            match field.kind with
+            | Choice { options; selected } when options <> [] ->
+                Updated (set_choice t field.id (cycle ~count:(List.length options) selected delta))
+            | Buttons { buttons; selected } when buttons <> [] ->
+                let selected = cycle ~count:(List.length buttons) selected delta in
+                Updated
+                  (update_field t field.id (function
+                    | Buttons b -> Buttons { b with selected }
+                    | other -> other))
+            | _ -> Updated t
+          in
+          match (field.kind, input) with
+          | _, `Key (`Arrow `Up, []) -> move_focus (-1)
+          | _, `Key (`Arrow `Down, []) -> move_focus 1
+          | (Text _ | Choice _), `Key (`Enter, []) -> enter ()
+          | Buttons { buttons; selected }, `Key (`Enter, []) -> (
+              match nth buttons selected with
+              | Some { is_cancel = true; _ } -> Cancel
+              | _ -> Submit t)
+          | Text { value; _ }, `Key (key, []) -> (
+              (* Every input box edits its line alike (Line_edit.edit). *)
+              match Line_edit.edit ~value ~cursor:t.cursor key with
+              | Some (updated, cursor) ->
+                  let notice = if updated = value then t.notice else "" in
+                  Updated (set_text { t with notice; cursor } field.id updated)
+              | None -> Updated t)
+          | (Choice _ | Buttons _), `Key ((`Arrow `Left | `ASCII 'h'), []) -> step (-1)
+          | (Choice _ | Buttons _), `Key ((`Arrow `Right | `ASCII 'l'), [])
+          | Choice _, `Key (`ASCII ' ', []) ->
+              step 1
+          | _ -> Updated t))
 
 let render_rows ~width ~height ~width_of t =
   let module O = Ui_render in
@@ -228,9 +207,7 @@ let render_rows ~width ~height ~width_of t =
     | Text { value; placeholder } ->
         plain (prompt ^ if value = "" && placeholder <> "" then "(" ^ placeholder ^ ")" else value)
     | Choice { options; selected } ->
-        let value =
-          if selected < 0 then "" else Option.value ~default:"" (List.nth_opt options selected)
-        in
+        let value = Option.value ~default:"" (nth options selected) in
         ( (if focused then O.Active else O.Plain),
           O.clip_text ~width_of width
             (prompt ^ if focused then "< " ^ value ^ " >" else "  " ^ value) )
@@ -252,11 +229,6 @@ let render_rows ~width ~height ~width_of t =
     summary @ List.map render_field fields @ notice
     @ if buttons = [] then [] else plain "" :: List.map render_field buttons
   in
-  let rec position id = function
-    | [] -> 0
-    | (f : field) :: _ when f.id = id -> 0
-    | _ :: rest -> 1 + position id rest
-  in
   let focus =
     match focused_field t with
     | None -> 0
@@ -264,8 +236,8 @@ let render_rows ~width ~height ~width_of t =
         match field.kind with
         | Buttons _ ->
             List.length summary + List.length fields + List.length notice + 1
-            + position field.id buttons
-        | _ -> List.length summary + position field.id fields)
+            + index_of field.id buttons
+        | _ -> List.length summary + index_of field.id fields)
   in
   let view =
     Ui_panel.window ~capacity:height ~count:(List.length rows) ~scroll:0 ~selected:(Some focus)

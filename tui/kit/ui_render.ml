@@ -37,10 +37,8 @@ let visible text =
   Uutf.String.fold_utf_8
     (fun () _ -> function
       | `Uchar c ->
-          let n = Uchar.to_int c in
-          if n < 32 || (n >= 127 && n <= 159) then
-            Buffer.add_string b (Printf.sprintf "\\\\u%04x" n)
-          else Uutf.Buffer.add_utf_8 b c
+          if Line_edit.printable c then Uutf.Buffer.add_utf_8 b c
+          else Buffer.add_string b (Printf.sprintf "\\\\u%04x" (Uchar.to_int c))
       | `Malformed bytes ->
           String.iter
             (fun c -> Buffer.add_string b (Printf.sprintf "\\\\x%02x" (Char.code c)))

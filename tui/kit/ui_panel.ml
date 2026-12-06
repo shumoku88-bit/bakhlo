@@ -2,6 +2,7 @@ module O = Ui_render
 
 type window = { capacity : int; start : int; last : int }
 
+let frame_style focused = if focused then O.Focused_frame else O.Frame
 let capacity ~height ~heading = max 0 (max 0 height - 2 - if heading && height >= 4 then 1 else 0)
 
 let move ~last ~position delta =
@@ -54,7 +55,7 @@ let frame ?heading ~width_of ~width ~height ~focused ~title ~scroll ~selected ro
             ((if is_selected then "> " else "  ") ^ text))
         shown
     in
-    let style = if focused then O.Focused_frame else O.Frame in
+    let style = frame_style focused in
     [ O.panel_border ~width ~style ~width_of (Ui_text.tr title) ]
     @ Option.to_list (Option.map (O.panel_line ~width ~width_of O.Chrome) heading)
     @ shown
@@ -75,7 +76,7 @@ let frame_rows ?(inset = 2) ?bottom_label ~width_of ~width ~height ~focused ~tit
   if inset = 0 then
     if width < 2 || height < 2 then []
     else
-      let style = if focused then O.Focused_frame else O.Frame in
+      let style = frame_style focused in
       let capacity = max 0 (height - 2) in
       let shown = List.filteri (fun i _ -> i < capacity) rows in
       let shown =
@@ -104,9 +105,7 @@ let frame_rows ?(inset = 2) ?bottom_label ~width_of ~width ~height ~focused ~tit
           List.mapi
             (fun i row ->
               if i = height - 1 && width >= 6 && height >= 2 then
-                O.panel_bottom ~width ~width_of
-                  ~style:(if focused then O.Focused_frame else O.Frame)
-                  ~title ()
+                O.panel_bottom ~width ~width_of ~style:(frame_style focused) ~title ()
               else row)
             painted
     in
