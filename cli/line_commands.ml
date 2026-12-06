@@ -76,7 +76,24 @@ let ask io ?(default = "") prompt =
       raise Quit
   | Some answer -> if String.trim answer = "" then default else String.trim answer
 
+(* Ask until the answer is an amount in [measure]; a refusal names the box. *)
+let rec ask_amount io book ~measure field =
+  match B.parse_amount book ~measure (ask io field) with
+  | Ok q -> q
+  | Error why ->
+      say io (Amount_refusal.say ~book ~measure ~field why);
+      ask_amount io book ~measure field
+
+(* Ask until the answer is a whole number from [low] to [high]. *)
+let rec ask_between io ~default prompt low high =
+  match int_of_string_opt (ask io ~default prompt) with
+  | Some n when n >= low && n <= high -> n
+  | _ ->
+      say io (Printf.sprintf "Enter %d to %d." low high);
+      ask_between io ~default prompt low high
+
 let money book measure q = Book_display.format_money book measure q
+let measure_of book = match B.measures book with (m, _) :: _ -> m | [] -> ""
 let signed book measure q = (if Z.sign q > 0 then "+" else "") ^ money book measure q
 
 (* Lists are tables padded by display width (a wide character takes two cells):
@@ -445,7 +462,9 @@ let choose_plan io book plans ~today =
 
 let pay io (session : F.t) ~today =
   let book = session.book in
-  let plans = List.stable_sort (fun (a : B.plan) b -> compare a.day b.day) (B.open_plans book) in
+  let plans =
+    List.stable_sort (fun (a : B.plan) b -> String.compare a.day b.day) (B.open_plans book)
+  in
   match plans with
   | [] ->
       say io "No open plans.";
@@ -517,7 +536,7 @@ let why io book (p : B.daily_pace) =
     List.stable_sort
       (fun (a, _) (b, _) ->
         let day id = match plan id with Some (p : B.plan) -> p.day | None -> "" in
-        compare (day a) (day b))
+        String.compare (day a) (day b))
       p.plan_deductions
   in
   (* What a protected plan pays into: its receiving Loci outside the pool. *)
@@ -571,8 +590,7 @@ let why io book (p : B.daily_pace) =
 
 let pace io (session : F.t) ~today =
   let book = session.book in
-  let measure = match B.measures book with (m, _) :: _ -> m | [] -> "" in
-  (match Pace.today ~book ~measure ~today ~config:(config session) with
+  (match Pace.today ~book ~measure:(measure_of book) ~today ~config:(config session) with
   | Error why -> say io ("Daily Pace unavailable: " ^ why)
   | Ok (p, start_day, end_exclusive) ->
       say io
@@ -696,29 +714,13 @@ let rec ask_day io ~default prompt =
 let plans_more io (session : F.t) book series rows =
   let source = List.nth series (List.length series - 1) in
   let watched = List.find_opt (fun (r : Cov.row) -> Cov.matches r.rule source) rows in
-  let every =
-    let default =
-      match watched with
-      | Some r when r.rule.every_months > 0 -> string_of_int r.rule.every_months
-      | _ -> "1"
-    in
-    let rec months () =
-      match int_of_string_opt (ask io ~default "Every how many months") with
-      | Some n when n >= 1 && n <= 12 -> n
-      | _ ->
-          say io "Enter 1 to 12.";
-          months ()
-    in
-    months ()
+  let default =
+    match watched with
+    | Some r when r.rule.every_months > 0 -> string_of_int r.rule.every_months
+    | _ -> "1"
   in
-  let rec count () =
-    match int_of_string_opt (ask io ~default:"3" "How many more") with
-    | Some n when n >= 1 && n <= 24 -> n
-    | _ ->
-        say io "Enter 1 to 24.";
-        count ()
-  in
-  let count = count () in
+  let every = ask_between io ~default "Every how many months" 1 12 in
+  let count = ask_between io ~default:"3" "How many more" 1 24 in
   (* A month without the last plan's day is dated by the person, or skipped. *)
   let rec days k acc =
     if k > count then List.rev acc
@@ -761,14 +763,7 @@ let plans_amount io (session : F.t) book series ~today =
       `Stopped
   | plans -> (
       let measure = (List.hd plans).measure in
-      let rec amount () =
-        match B.parse_amount book ~measure (ask io "New amount") with
-        | Ok q -> q
-        | Error why ->
-            say io (Amount_refusal.say ~book ~measure ~field:"New amount" why);
-            amount ()
-      in
-      let amount = amount () in
+      let amount = ask_amount io book ~measure "New amount" in
       match Sch.change_amount plans ~amount with
       | Error "unchanged" ->
           say io "Every plan already has that amount.";
@@ -840,7 +835,7 @@ let plans io (session : F.t) ~today action =
           | `Amount -> plans_amount io session book series ~today
           | `Cancel -> plans_cancel io session book series ~today))
 
-(* 9. `bk find`: records matching every term (Query), oldest first, each row by
+(* 8. `bk find`: records matching every term (Query), oldest first, each row by
    display name, then how many there are. *)
 let query_refusal why =
   let after prefix =
@@ -886,7 +881,9 @@ let last io (session : F.t) words =
   | None -> say io "Type how many records, like bk last 20."
   | Some n ->
       let all = B.entries book in
-      let shown = List.filteri (fun i _ -> i >= List.length all - n) all in
+      (* Counted once: inside the filter it would be counted again for every record. *)
+      let skip = List.length all - n in
+      let shown = List.filteri (fun i _ -> i >= skip) all in
       print_table io (record_table book shown);
       say io
         (Printf.sprintf "%d of %d record%s, newest at the bottom" (List.length shown)
@@ -894,7 +891,7 @@ let last io (session : F.t) words =
            (if List.length all = 1 then "" else "s")));
   `Stopped
 
-(* 10. Correcting records. A record is chosen with the same terms as `bk find`,
+(* 9. Correcting records. A record is chosen with the same terms as `bk find`,
    newest first: a number takes it, more terms narrow the list. `edit` corrects
    rows, memo and date (Record), `date` moves only the date, `refund` adds the
    refund (Record), `shop` sets the shop once (Book). *)
@@ -997,11 +994,9 @@ let shop io (session : F.t) terms =
             [ B.Classify_merchant { id = e.id; disposition } ]
             (record_table book [ e ]))
 
-(* 11. `bk check`: the balances seen outside (a bank app, the wallet) are saved as
+(* 10. `bk check`: the balances seen outside (a bank app, the wallet) are saved as
    observed quantities (Book.Observe), one or more accounts at a time. The Preview
    shows what the book says next to what was seen. *)
-let measure_of book = match B.measures book with (m, _) :: _ -> m | [] -> ""
-
 let current book measure locus =
   match Book_display.quantity_value ~book ~measure locus with
   | Book_display.Exact q -> money book measure q
@@ -1080,7 +1075,7 @@ let check io (session : F.t) =
             [ B.Observe (List.map (fun (locus, q) -> (locus, measure, q)) saved) ]
             table)
 
-(* 12. `bk loci`: the accounts, with their roles and balances; `add` offers a new
+(* 11. `bk loci`: the accounts, with their roles and balances; `add` offers a new
    one (ID, display name, role), `name` renames one, `role` gives one without a
    role its role (once: Book.role_refusal). *)
 let role_names =
@@ -1092,10 +1087,9 @@ let role_names =
     ("expense", Expense);
   ]
 
-let role_of book locus =
-  match List.assoc_opt locus (B.roles book) with
-  | Some r -> String.lowercase_ascii (Locus_roles.role_label r)
-  | None -> "-"
+(* A role as the household types it: "asset"; "-" for none. *)
+let role_word = function Some r -> String.lowercase_ascii (Locus_roles.role_label r) | None -> "-"
+let role_of book locus = role_word (List.assoc_opt locus (B.roles book))
 
 let rec ask_role io =
   match
@@ -1161,16 +1155,7 @@ let loci io (session : F.t) action =
         match role with
         | None -> []
         | Some role -> [ B.Set_roles (Locus_roles.set_role (B.roles book) id (Some role)) ])
-        [
-          [
-            Left label;
-            Left id;
-            Left
-              (match role with
-              | Some r -> String.lowercase_ascii (Locus_roles.role_label r)
-              | None -> "-");
-          ];
-        ]
+        [ [ Left label; Left id; Left (role_word role) ] ]
   | `Name -> (
       match choose_locus io book (ask io "Account") with
       | None -> `Stopped
@@ -1196,14 +1181,9 @@ let loci io (session : F.t) action =
               | Some role ->
                   publish_changes io session ~title:"Role"
                     [ B.Set_roles (Locus_roles.set_role (B.roles book) id (Some role)) ]
-                    [
-                      [
-                        Left (name book id);
-                        Left (String.lowercase_ascii (Locus_roles.role_label role));
-                      ];
-                    ])))
+                    [ [ Left (name book id); Left (role_word (Some role)) ] ])))
 
-(* 13. Daily Pace settings and questions. `pool` chooses the accounts Daily Pace
+(* 12. Daily Pace settings and questions. `pool` chooses the accounts Daily Pace
    spends from (Book.pool_candidates), `cycle` edits the current preset's
    boundaries (Period.set_preset), `if` prices a purchase or income against today's
    pace and `target` plans a daily spend that keeps a target pace. Settings files are
@@ -1400,7 +1380,7 @@ let pace_target io (session : F.t) ~today =
           | Ok x -> print_table io [ plan_row x ])));
   `Stopped
 
-(* 14. `bk fx`: one exchange between two Measures (Record.exchange): what left one
+(* 13. `bk fx`: one exchange between two Measures (Record.exchange): what left one
    account and what arrived in another, no rate computed. *)
 let fx io (session : F.t) ~today =
   let book = session.book in
@@ -1424,14 +1404,7 @@ let fx io (session : F.t) ~today =
                 measure ())
             in
             let measure = measure () in
-            let rec amount () =
-              match B.parse_amount book ~measure (ask io (label ^ " amount")) with
-              | Ok q -> q
-              | Error why ->
-                  say io (Amount_refusal.say ~book ~measure ~field:(label ^ " amount") why);
-                  amount ()
-            in
-            (locus, measure, amount ())
+            (locus, measure, ask_amount io book ~measure (label ^ " amount"))
       in
       let ((_, from_measure, _) as from) = side "From" ~default:first in
       let into = side "Into" ~default:(Book_display.recent_measure book ~except:[ from_measure ]) in
@@ -1447,7 +1420,7 @@ let fx io (session : F.t) ~today =
             [ B.Put_entry { replace = false; entry = e; plan = None } ]
             (record_table book [ e ]))
 
-(* 15. `bk todo`: household matters with a due date (Attention). `add` adds one,
+(* 14. `bk todo`: household matters with a due date (Attention). `add` adds one,
    `done` resolves and `drop` drops a chosen open one, on today's date. *)
 module Att = Attention_data
 
@@ -1519,7 +1492,7 @@ let todo io (session : F.t) ~today action =
                 next
                 [ [ Left (Att.due_display ~today item.due); Left item.context ] ]))
 
-(* 16. `bk reg <account> [terms]`: the account's records in date order, like a
+(* 15. `bk reg <account> [terms]`: the account's records in date order, like a
    passbook: what moved against what, the amount once under out (the account
    decreases) or in (it increases), and the balance at the end of that day on the
    day's last row. The balance comes from Book.pools_at_end_of_days, so
@@ -1566,23 +1539,24 @@ let register io (session : F.t) words =
                    List.exists (fun (p : B.posting) -> p.locus = locus) e.effects)
                  (Bakhlo_household.Query.find book query))
             |> List.stable_sort (fun ((a : B.entry), _, _, _) ((b : B.entry), _, _, _) ->
-                compare a.day b.day)
+                String.compare a.day b.day)
           in
-          let balance_after =
-            let keys =
-              List.sort_uniq compare (List.map (fun ((e : B.entry), m, _, _) -> (m, e.day)) rows)
-            in
-            let by_measure = List.sort_uniq compare (List.map fst keys) in
-            List.concat_map
-              (fun measure ->
-                let days =
-                  List.filter_map (fun (m, d) -> if m = measure then Some d else None) keys
-                in
-                List.combine days
-                  (B.pools_at_end_of_days book ~measure ~pool:[ { B.locus; measure } ] ~days)
-                |> List.map (fun (d, r) -> ((measure, d), r)))
-              by_measure
+          (* The balance at the end of each day the rows show, in each Measure; a table,
+             since every row looks one up. *)
+          let balance_after = Hashtbl.create 1024 in
+          let keys =
+            List.sort_uniq compare (List.map (fun ((e : B.entry), m, _, _) -> (m, e.day)) rows)
           in
+          List.iter
+            (fun measure ->
+              let days =
+                List.filter_map (fun (m, d) -> if m = measure then Some d else None) keys
+              in
+              List.iter2
+                (fun day balance -> Hashtbl.replace balance_after (measure, day) balance)
+                days
+                (B.pools_at_end_of_days book ~measure ~pool:[ { B.locus; measure } ] ~days))
+            (List.sort_uniq compare (List.map fst keys));
           let rec cells = function
             | [] -> []
             | ((e : B.entry), measure, amount, others) :: rest ->
@@ -1594,7 +1568,7 @@ let register io (session : F.t) words =
                 let balance =
                   if not last_of_day then ""
                   else
-                    match List.assoc_opt (measure, e.day) balance_after with
+                    match Hashtbl.find_opt balance_after (measure, e.day) with
                     | Some (Ok q) -> money book measure q
                     | Some (Error _) | None -> "?"
                 in
@@ -1625,7 +1599,7 @@ let register io (session : F.t) words =
                 :: cells rows));
           `Stopped)
 
-(* 17. Income and expense (Income_expense) by month, and for one window by account,
+(* 16. Income and expense (Income_expense) by month, and for one window by account,
    plus one day's records and due plans. A period is a find period word: a year,
    a month, a day or A..B (end excluded). *)
 module Ie = Bakhlo_household.Income_expense
@@ -1762,7 +1736,7 @@ let day io (session : F.t) ~today words =
           print_table io (List.map (plan_cells book ~today) plans)));
   `Stopped
 
-(* 8. After a saved record or payment, another one may follow on the saved book. *)
+(* 17. After a saved record or payment, another one may follow on the saved book. *)
 let rec again io (session : F.t) ~today ~saved ~question step =
   match
     try step io session ~today

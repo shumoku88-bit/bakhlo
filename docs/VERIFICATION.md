@@ -11,6 +11,21 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish cli/line_commands.ml (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); `views.expected` unchanged.
+- The old (HEAD) and new `cli/bakhlo.exe` held 3,800 conversations on copies of the views
+  test's synthetic year and its settings files: every bk command, random answers (half
+  of them leaning on Enter and y) and hand-written ones for each saving flow with one
+  answer replaced at random. 347 of them changed the book or a settings file (every
+  saving command did at least once). Printed text, exit codes, book.txt and the four
+  settings files were the same after numbering new entry IDs in order: 0 differences.
+  Writing "Enter 1-12." for "Enter 1 to 12." gave 2 differences in 600.
+- On the startup probe's 109,500-entry book, once each (old against new, same output
+  bytes): `bk last` 24.81 against 1.12 s, `bk reg wallet` 76.15 against 4.40 s, `bk reg
+  wallet 2025..2030` 2.98 against 1.62 s (loading the book is about 1 s of each).
+- CI for `710e7e9` passed.
+
 ## Finish cli/command_line, scheduled_coverage and pace (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
