@@ -519,14 +519,7 @@ let help_form () =
       "  v guides  O clear  Enter refresh  ? help  q/Esc Home";
     ]
   in
-  Ui_form.create ~id:"trend_help" ~title:(tr "Trend / Locus Help") ~summary:lines
-    ~fields:
-      [
-        Ui_form.buttons_field ~id:"action"
-          ~buttons:[ { Ui_form.label = "Close"; is_cancel = true } ]
-          ();
-      ]
-    ()
+  Report_frame.help_form ~title:"Trend / Locus Help" lines
 
 (* A grain change keeps the Day window only while it still slides (LOAM
    [changeGranularity]). *)
@@ -639,14 +632,7 @@ let handle_owner (env : Screen.env) t input =
   | Some editor -> handle_editor t editor input
   | None -> (
       match t.help with
-      | Some form -> (
-          match input with
-          | `Key (`ASCII '?', []) -> ({ t with help = None }, Screen.Stay)
-          | _ -> (
-              match Ui_form.handle_input form input with
-              | Ui_form.Cancel -> ({ t with help = None }, Screen.Stay)
-              | Ui_form.Updated form | Ui_form.Submit form ->
-                  ({ t with help = Some form }, Screen.Stay)))
+      | Some form -> ({ t with help = Report_period.handle_help form input }, Screen.Stay)
       | None -> (
           match t.picker with
           | Some picker -> handle_picker env t picker input
@@ -1116,7 +1102,7 @@ let footer ~width_of ~(geometry : Screen.geometry) t =
   let two lines = List.map line (List.filteri (fun i _ -> i < 2) lines) in
   match t.editor with
   | Some _ -> [ line "Enter next/apply  Esc cancel"; line "Tab field  session only" ]
-  | None when Option.is_some t.help -> [ line "? / Esc close help"; "" ]
+  | None when Option.is_some t.help -> List.map line Report_frame.help_footer
   | None -> (
       match t.picker with
       | Some _ -> [ line "↑/↓ choose Locus   1-5 slot   Enter apply"; line "x remove   Esc cancel" ]

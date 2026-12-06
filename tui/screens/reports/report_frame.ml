@@ -12,9 +12,6 @@ let create = { scroll = 0 }
    handler and the body both use this one function. *)
 let capacity (geometry : Screen.geometry) = max 0 (snd geometry.content - 2)
 let last ~count ~capacity = max 0 (count - capacity)
-let clamp ~count ~capacity t = { scroll = max 0 (min (last ~count ~capacity) t.scroll) }
-
-(* Selection uses the same rendered count, so [End] cannot poison the next step. *)
 
 type move = Line of int | Page of int | Top | Bottom
 
@@ -38,6 +35,15 @@ let apply ~count ~capacity t = function
 
 (* Consumes only the shared scroll keys. *)
 let handle ~count ~capacity t input = Option.map (apply ~count ~capacity t) (scroll_move input)
+
+(* The same keys for a screen that keeps its own scroll position. *)
+let scrolled ~count ~capacity position move =
+  let last = last ~count ~capacity in
+  match move with
+  | Line delta -> Ui_panel.move ~last ~position delta
+  | Page pages -> Ui_panel.move ~last ~position (pages * max 1 capacity)
+  | Top -> 0
+  | Bottom -> last
 
 let position ~count ~capacity t =
   let capacity = max 0 capacity in

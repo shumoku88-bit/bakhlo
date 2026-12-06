@@ -296,16 +296,12 @@ let body (env : Screen.env) (geometry : Screen.geometry) t =
 let handle env geometry t input =
   let t = resolve env t in
   let clear_feedback t = (t, Screen.Message "") in
-  let move delta =
-    let last = max 0 (List.length (body env geometry t) - capacity geometry) in
-    ({ t with scroll = Ui_panel.move ~last ~position:t.scroll delta }, Screen.Stay)
-  in
   (* Scrolling is the reports' one model (Report_frame), g/G included. *)
   match Frame.scroll_move input with
-  | Some (Frame.Line delta) -> move delta
-  | Some (Frame.Page pages) -> move (pages * max 1 (capacity geometry))
-  | Some Frame.Top -> ({ t with scroll = 0 }, Screen.Stay)
-  | Some Frame.Bottom -> move max_int
+  | Some move ->
+      let count = List.length (body env geometry t) in
+      let scroll = Frame.scrolled ~count ~capacity:(capacity geometry) t.scroll move in
+      ({ t with scroll }, Screen.Stay)
   | None -> (
       match P.lowercase input with
       | Some ((`Escape | `ASCII 'q'), []) -> (t, Screen.Home)

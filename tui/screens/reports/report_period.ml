@@ -27,6 +27,10 @@ let handle_preview form input =
   | Ui_form.Updated form -> Some form
   | Ui_form.Submit _ -> Some form
 
+(* An open help closes on [?] too. *)
+let handle_help form input =
+  match input with `Key (`ASCII '?', []) -> None | _ -> handle_preview form input
+
 let preview_footer =
   [ "Enter submit  Tab next field  Esc cancel"; "Arrow keys / space to choose options" ]
 
@@ -54,10 +58,7 @@ let view_of ~title ~(geometry : Screen.geometry) ~rows ~footer preview : Screen.
 let handle_overlays ~preview ~help input =
   match (preview, help) with
   | Some form, _ -> Some (handle_preview form input, help)
-  | None, Some form -> (
-      match input with
-      | `Key (`ASCII '?', []) -> Some (None, None)
-      | _ -> Some (None, handle_preview form input))
+  | None, Some form -> Some (None, handle_help form input)
   | None, None -> None
 
 (* The keys every period report reads the same way, so a screen only says what

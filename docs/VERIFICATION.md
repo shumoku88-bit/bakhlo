@@ -11,6 +11,22 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Report help and scroll said once (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old pieces were copied beside the new ones and asked the same questions: the Liquidity
+  and Multicurrency scroll step against `Report_frame.scrolled` on 2,000,000 random counts,
+  capacities (-4 to 35) and positions (-5 to 114, so past the end too); Trend's help form
+  and help keys against `Report_frame.help_form` and `Report_period.handle_help` on 100,000
+  random key sequences, comparing open/closed and the drawn overlay (rows and caret) at
+  random sizes after every key; the help footer at widths 0 to 200. 2,624,954 answers,
+  0 differences. Paging by `capacity` without `max 1`, together with `?` no longer closing
+  help, gave 80,990 differences.
+- Trend's help form id is now `report_help` (was `trend_help`); nothing reads it for Trend.
+- Not timed: the same calls, except that Home and g in Liquidity and Multicurrency now count
+  the body rows like the other scroll keys.
+- CI for `a0e2fe1` passed.
+
 ## One date check and one short date (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
