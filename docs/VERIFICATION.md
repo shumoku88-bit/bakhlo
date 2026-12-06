@@ -11,6 +11,25 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/scheduled (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old Scheduled screen (with its old Months) and the new one were driven side by side:
+  3,000 runs per seed over random books of up to 40 open plans (one-to-one and split,
+  shared shapes so series form, two Measures, wide amounts), scheduled-coverage.tsv
+  missing, unreadable, malformed or holding rules on six cadences and undecided, stopped
+  writes, 60 steps each of random keys in every view and pane, focus-day entries, created
+  pace openings, book changes, reloads and queries, saves that succeed (and change the
+  captured file) or fail, comparing state, request, rows, footer, title, subtitle,
+  overlay, caret and every query of the interface after every step (without sharing).
+  Three seeds, 540,000 steps (141,730 in the overview, 125,714 in Plan Detail, 88,760 in
+  Months, 183,796 in List), 6,721 saves, 28,794 record actions, 211,288 steps in the pace
+  chooser or search, 0 differences.
+- Planted bugs, 36,000 steps each: the created-pace offset dropped 57 differences; a page
+  of 7 rows 56; the ▲ mark from row 2 210; single_move with its Loci swapped 9,128.
+- Not timed: the changes touch only open plans and coverage rows, not the entries.
+- CI for `a90e66c` passed.
+
 ## Finish tui/screens/balances (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

@@ -13,6 +13,10 @@ let move ~last ~position delta =
   else position + delta
 
 let clamp_index ~count index = if count <= 0 then 0 else max 0 (min (count - 1) index)
+let shown ~start ~capacity rows = List.filteri (fun i _ -> i >= start && i - start < capacity) rows
+
+let more ~start ~capacity count =
+  (if start > 0 then " ▲" else "") ^ if start + capacity < count then " ▼" else ""
 
 let window ~capacity ~count ~scroll ~selected =
   let capacity = max 0 capacity and count = max 0 count in

@@ -14,6 +14,12 @@ val clamp_index : count:int -> int -> int
 val window : capacity:int -> count:int -> scroll:int -> selected:int option -> window
 (** The clamped scroll offset, moved only as far as needed to show a selected row. *)
 
+val shown : start:int -> capacity:int -> 'a list -> 'a list
+(** The rows a window shows: from [start], at most [capacity] of them. *)
+
+val more : start:int -> capacity:int -> int -> string
+(** " ▲" when rows of a [count]-row list are hidden above, then " ▼" when below. *)
+
 val frame :
   ?heading:string ->
   width_of:(string -> int) ->

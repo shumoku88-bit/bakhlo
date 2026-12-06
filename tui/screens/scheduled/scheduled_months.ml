@@ -5,16 +5,18 @@ module P = Ui_panel
 
 type t = { floor : int; ordinal : int; first : string }
 
+(* "2026-10" of a canonical date. *)
+let year_month day = String.sub day 0 7
+
+(* A date's month start and its month count since 0001-01. *)
 let month day =
-  match Day.parts day with
-  | Error _ as error -> error
-  | Ok (year, month, _) ->
-      Ok (Printf.sprintf "%04d-%02d-01" year month, ((year - 1) * 12) + month - 1)
+  Result.map
+    (fun (year, month, _) ->
+      (Printf.sprintf "%04d-%02d-01" year month, ((year - 1) * 12) + month - 1))
+    (Day.parts day)
 
 let create ~today =
-  match month today with
-  | Error _ as error -> error
-  | Ok (first, ordinal) -> Ok { floor = ordinal; ordinal; first }
+  Result.map (fun (first, ordinal) -> { floor = ordinal; ordinal; first }) (month today)
 
 let first_month t = t.first
 
@@ -22,9 +24,9 @@ let shift t delta =
   if delta < t.floor - t.ordinal then Error "Already at the current calendar month."
   else if delta > (9999 * 12) - 1 - t.ordinal then Error "Month is outside 0001–9999."
   else
-    match Day.shift_months t.first delta with
-    | Error _ as error -> error
-    | Ok first -> Ok { t with first; ordinal = t.ordinal + delta }
+    Result.map
+      (fun first -> { t with first; ordinal = t.ordinal + delta })
+      (Day.shift_months t.first delta)
 
 let follow t day =
   match month day with
@@ -49,9 +51,8 @@ let visible_months t =
   collect 0
 
 let selected_index selected plans =
-  match selected with
-  | None -> None
-  | Some (selected : B.plan) -> List.find_index (fun (plan : B.plan) -> plan.id = selected.id) plans
+  Option.bind selected (fun (selected : B.plan) ->
+      List.find_index (fun (plan : B.plan) -> plan.id = selected.id) plans)
 
 let shape (plan : B.plan) =
   let loci sign =
@@ -62,16 +63,12 @@ let shape (plan : B.plan) =
   loci (-1) ^ " -> " ^ loci 1
 
 let quantity book (plan : B.plan) =
-  let negative = List.filter (fun (_, amount) -> Z.sign amount < 0) plan.changes in
-  let positive = List.filter (fun (_, amount) -> Z.sign amount > 0) plan.changes in
-  match (negative, positive) with
-  | [ _ ], [ (_, amount) ] -> B.format book plan.measure amount ^ " " ^ plan.measure
-  | _ -> Printf.sprintf "split (%d)" (List.length plan.changes)
+  match Book_detail.single_move plan with
+  | Some (_, _, amount) -> B.format book plan.measure amount ^ " " ^ plan.measure
+  | None -> Printf.sprintf "split (%d)" (List.length plan.changes)
 
 let month_card ~book ~plans ~width_of ~width ~height ~selected month =
-  let plans =
-    List.filter (fun (plan : B.plan) -> String.sub plan.day 0 7 = String.sub month 0 7) plans
-  in
+  let plans = List.filter (fun (plan : B.plan) -> year_month plan.day = year_month month) plans in
   let index = selected_index selected plans in
   let quantities = List.map (quantity book) plans in
   let content_width = max 0 (width - 2) in
@@ -101,13 +98,11 @@ let month_card ~book ~plans ~width_of ~width ~height ~selected month =
           ^ "  "
           ^ O.pad_left ~width_of quantity_width quantity ))
       plans quantities
-    |> List.filteri (fun i _ -> i >= start && i - start < capacity)
+    |> P.shown ~start ~capacity
   in
   let count = List.length plans in
-  let more = (if start > 0 then " ▲" else "") ^ if start + capacity < count then " ▼" else "" in
-  P.frame_rows ~inset:0 ~width_of ~width ~height ~focused:(index <> None)
-    ~title:(String.sub month 0 7)
-    ~bottom_label:(Printf.sprintf "%d explicit%s" count more)
+  P.frame_rows ~inset:0 ~width_of ~width ~height ~focused:(index <> None) ~title:(year_month month)
+    ~bottom_label:(Printf.sprintf "%d explicit%s" count (P.more ~start ~capacity count))
     (if count = 0 then [ (O.Chrome, " No explicit plan") ] else rows)
 
 let board ~book ~plans ~width_of ~width ~height ~selected months =
@@ -141,18 +136,16 @@ let screen ~book ~plans ~dimensions:(width, height) ~width_of ~selected t =
   if width = 0 || height = 0 then []
   else
     let months = visible_months t in
-    let context_height = if height >= 4 then 1 else 0 in
-    let available = height - context_height in
     let context =
-      let last = List.fold_left (fun _ month -> month) t.first months in
-      [
-        ( O.Chrome,
-          String.sub t.first 0 7 ^ " .. " ^ String.sub last 0 7
-          ^ " | no completeness horizon claimed" );
-      ]
-      |> List.filteri (fun i _ -> i < context_height)
-      |> List.map (fun (style, text) -> (style, O.clip_text ~width_of width text))
+      if height < 4 then []
+      else
+        let last = List.fold_left (fun _ month -> month) t.first months in
+        let text =
+          year_month t.first ^ " .. " ^ year_month last ^ " | no completeness horizon claimed"
+        in
+        [ (O.Chrome, O.clip_text ~width_of width text) ]
     in
+    let available = height - List.length context in
     let can_show_board = width >= 80 && available >= 9 in
     let detail_room =
       if width <= 6 then 0 else if can_show_board then available - 9 else available / 2

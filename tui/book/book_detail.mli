@@ -10,6 +10,10 @@ val quantity : book:B.t -> measure:string -> string -> string
 val positive_total : Z.t list -> Z.t
 (** The sum of the positive amounts: what a balanced movement or plan moves. *)
 
+val single_move : B.plan -> (string * string * Z.t) option
+(** The Locus a plan moves from, the Locus it moves into and the amount, when it
+    moves from exactly one into exactly one. *)
+
 val entry_lines : B.t -> B.entry -> string list
 (** Every Effect with its exact quantity and key, then the entry's facts and the
     Scheduled occurrences it completed. *)

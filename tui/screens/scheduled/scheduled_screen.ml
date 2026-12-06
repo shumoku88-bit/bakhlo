@@ -126,12 +126,8 @@ let loci book t =
 let locus_row book t =
   match t.list.locus with
   | None -> 0
-  | Some id ->
-      let rec find i = function
-        | [] -> 0
-        | locus :: rest -> if locus = id then i + 1 else find (i + 1) rest
-      in
-      find 0 (loci book t)
+  | Some id -> (
+      match List.find_index (String.equal id) (loci book t) with Some i -> i + 1 | None -> 0)
 
 let set_locus book t row =
   let names = loci book t in
@@ -174,7 +170,8 @@ let detail_window (env : Screen.env) (geometry : Screen.geometry) t =
 let with_query book t query = synced book (with_browser t (RB.with_query (browser t) query))
 
 (* LOAM order: overview -> Months -> List -> overview; a plan returns to its overview. *)
-let toggle_view env book t =
+let toggle_view (env : Screen.env) t =
+  let book = env.book in
   let t = { t with view = current env t } in
   let selected_id =
     Option.map RB.identity (RB.selected_row (browser (synced book t)) (rows book t))
@@ -195,10 +192,16 @@ let toggle_view env book t =
   in
   follow_months book (synced book destination)
 
+(* A record action on one plan. *)
+let on_plan (p : B.plan) action = Screen.Record_action { action; target = Some (Screen.Plan p) }
+
 let action book t action =
   ( t,
     Screen.Record_action
       { action; target = Option.map (fun p -> Screen.Plan p) (selected_plan book t) } )
+
+(* The last element of a list, if any. *)
+let last list = List.fold_left (fun _ x -> Some x) None list
 
 let unless_blocked (env : Screen.env) message =
   if env.blocked then Screen.Stay else Screen.Message message
@@ -213,6 +216,10 @@ type plan_entry =
   | Missing_month of string
 
 let coverage_rows env = match coverage env with Ok (_, rows) -> rows | Error _ -> []
+
+(* The monitored row whose shape the plan has. *)
+let monitored_row env p =
+  List.find_opt (fun (row : Cov.row) -> Cov.matches row.rule p) (coverage_rows env)
 
 let selected_rule env t =
   let rows = coverage_rows env in
@@ -239,8 +246,7 @@ let selected_entry env t =
 
 (* LOAM extends from the latest current-open occurrence of the monitored shape. *)
 let latest_plan env t =
-  Option.bind (selected_rule env t) (fun row ->
-      List.fold_left (fun _ p -> Some p) None (Cov.plans_for row.rule (B.plans env.book)))
+  Option.bind (selected_rule env t) (fun row -> last (Cov.plans_for row.rule (B.plans env.book)))
 
 (* LOAM replenishment source: before the first gap, the latest open occurrence
    on the monitored cadence; with no gap, the latest open occurrence. *)
@@ -255,23 +261,7 @@ let replenishment_source env t =
               (fun (p : B.plan) -> p.day < month ^ "-01" && Cov.expected_on row.rule p.day)
               plans
       in
-      Option.map (fun p -> (row.rule, p)) (List.fold_left (fun _ p -> Some p) None candidates))
-
-let replenish env t =
-  match replenishment_source env t with
-  | None ->
-      ( t,
-        unless_blocked env
-          "No explicit Scheduled occurrence on the monitored pace is available before the first \
-           gap." )
-  | Some (rule, _) when not (List.mem rule.Cov.every_months [ 1; 2; 3; 6; 12 ]) ->
-      (t, unless_blocked env "This monitoring pattern cannot be extended automatically.")
-  | Some (rule, p) ->
-      ( t,
-        Screen.Record_action
-          { action = Screen.Generate_every rule.every_months; target = Some (Screen.Plan p) } )
-
-(* --- Monitoring edits (LOAM p / s): only scheduled-coverage.tsv changes --- *)
+      Option.map (fun p -> (row.rule, p)) (last candidates))
 
 let pace_choices =
   [
@@ -281,6 +271,23 @@ let pace_choices =
     ("Every 6 months", 6);
     ("Yearly", 12);
   ]
+
+(* Generate the next occurrences of [p] on a monitored cadence, when it is one of the choices. *)
+let extend_on env t (rule : Cov.rule) p =
+  if List.mem rule.every_months (List.map snd pace_choices) then
+    (t, on_plan p (Screen.Generate_every rule.every_months))
+  else (t, unless_blocked env "This monitoring pattern cannot be extended automatically.")
+
+let replenish env t =
+  match replenishment_source env t with
+  | None ->
+      ( t,
+        unless_blocked env
+          "No explicit Scheduled occurrence on the monitored pace is available before the first \
+           gap." )
+  | Some (rule, p) -> extend_on env t rule p
+
+(* --- Monitoring edits (LOAM p / s): only scheduled-coverage.tsv changes --- *)
 
 (* LOAM createdPaceLabels: keep the just-published occurrence, the five
    cadences, then an explicit undecided. Selection 0 and Esc both leave
@@ -308,31 +315,25 @@ let action_record env t =
 (* Whole-image replacement against the captured bytes; the Shell refuses a
    changed file. The new image must decode again before it is offered. *)
 let save_rule ?extend (env : Screen.env) t (source : B.plan) rule success =
-  match env.config coverage_file with
+  let ( let* ) = Result.bind in
+  let saving =
+    let* expected = env.config coverage_file in
+    let* rules = match expected with None -> Ok [] | Some text -> Cov.of_string text in
+    let* rules = Cov.upsert rules rule in
+    let content = Cov.to_string rules in
+    let* _ = Cov.of_string content in
+    Ok (expected, rules, content)
+  in
+  match saving with
   | Error why -> (t, unless_blocked env why)
-  | Ok expected -> (
-      let current = match expected with None -> Ok [] | Some text -> Cov.of_string text in
-      match Result.bind current (fun rules -> Cov.upsert rules rule) with
-      | Error why -> (t, unless_blocked env why)
-      | Ok rules -> (
-          let content = Cov.to_string rules in
-          match Cov.of_string content with
-          | Error why -> (t, unless_blocked env why)
-          | Ok _ ->
-              let name =
-                match
-                  List.find_opt
-                    (fun (r : Cov.rule) ->
-                      r.negative = rule.Cov.negative && r.positive = rule.positive)
-                    rules
-                with
-                | Some r -> r.name
-                | None -> rule.name
-              in
-              ( { t with pending = Some (source, success name, extend) },
-                Screen.Save_config
-                  { file = coverage_file; expected; content; admission = Screen.Household_readable }
-              )))
+  | Ok (expected, rules, content) ->
+      let same_shape (r : Cov.rule) =
+        r.negative = rule.Cov.negative && r.positive = rule.positive
+      in
+      let name = match List.find_opt same_shape rules with Some r -> r.name | None -> rule.name in
+      ( { t with pending = Some (source, success name, extend) },
+        Screen.Save_config
+          { file = coverage_file; expected; content; admission = Screen.Household_readable } )
 
 let change_pace env t =
   match action_record env t with
@@ -348,26 +349,16 @@ let extend_selected (env : Screen.env) t =
   match selected_plan env.book t with
   | None -> (t, unless_blocked env "No Scheduled plan is selected to extend.")
   | Some p -> (
-      match List.find_opt (fun (row : Cov.row) -> Cov.matches row.rule p) (coverage_rows env) with
-      | Some row when List.mem row.rule.every_months [ 1; 2; 3; 6; 12 ] ->
-          ( t,
-            Screen.Record_action
-              {
-                action = Screen.Generate_every row.rule.every_months;
-                target = Some (Screen.Plan p);
-              } )
-      | Some _ -> (t, unless_blocked env "This monitoring pattern cannot be extended automatically.")
+      match monitored_row env p with
+      | Some row -> extend_on env t row.rule p
       | None -> ({ t with pace = Some (p, 0); pace_mode = Extending }, Screen.Stay))
 
 let stop_monitoring env t =
   match action_record env t with
   | None -> (t, unless_blocked env "No recurring plan is selected.")
   | Some p -> (
-      let monitored =
-        List.find_opt (fun (row : Cov.row) -> Cov.matches row.rule p) (coverage_rows env)
-      in
       let rule =
-        match monitored with
+        match monitored_row env p with
         | Some row -> Ok { row.rule with every_months = 0 }
         | None -> Result.map (fun r -> { r with Cov.every_months = 0 }) (Cov.rule_for p ~months:1)
       in
@@ -379,84 +370,64 @@ let stop_monitoring env t =
                changed."))
 
 let handle_pace env t (source, choice) key =
-  let stay t = (t, Screen.Stay) in
+  let created = t.pace_mode = Created in
+  let count = if created then List.length created_pace_labels else List.length pace_choices in
+  let move delta =
+    ({ t with pace = Some (source, (choice + delta + count) mod count) }, Screen.Stay)
+  in
   let close notice = ({ t with pace = None; pace_mode = Paced }, Screen.Message notice) in
-  match t.pace_mode with
-  | Created -> (
-      let count = List.length created_pace_labels in
-      let move delta = stay { t with pace = Some (source, (choice + delta + count) mod count) } in
-      (* LOAM updateCreatedPace: keep the published occurrence, choose a cadence
-         or record an explicit undecided. No future Scheduled is ever created. *)
-      match key with
-      | Some ((`Escape | `ASCII ('q' | 'Q')), []) ->
-          close "Expected pace unchanged; no future Scheduled created."
-      | Some ((`ASCII 'k' | `Arrow `Up), []) | Some (`Tab, [ `Shift ]) -> move (-1)
-      | Some ((`ASCII 'j' | `Arrow `Down | `Tab), []) -> move 1
-      | Some (`Enter, []) -> (
-          match choice with
-          | 0 -> close "Expected pace unchanged; no future Scheduled created."
-          | n when n = List.length pace_choices + 1 -> (
-              (* LOAM undecided: the cadence template with everyMonths 0. *)
-              match Cov.rule_for source ~months:1 with
-              | Error why -> (t, unless_blocked env why)
-              | Ok template ->
-                  save_rule env t source { template with Cov.every_months = 0 } (fun _ ->
-                      "Expected pace: undecided. No future Scheduled created; use e to extend \
-                       explicitly."))
-          | n -> (
-              match List.nth_opt pace_choices (n - 1) with
-              | None -> (t, unless_blocked env "Invalid pace selection.")
-              | Some (label, months) -> (
-                  match Cov.rule_for source ~months with
-                  | Error why -> (t, unless_blocked env why)
-                  | Ok rule ->
-                      save_rule env t source rule (fun _ ->
-                          "Expected pace: " ^ label ^ " from " ^ rule.anchor
-                          ^ ". No future Scheduled created; use e to extend explicitly."))))
-      | _ -> stay t)
-  | Extending | Paced -> (
-      let count = List.length pace_choices in
-      match key with
-      | Some ((`Escape | `ASCII 'q'), []) ->
-          close
-            (if t.pace_mode = Extending then "Extend cancelled; no recurring pattern was selected."
-             else "Plan monitoring unchanged.")
-      | Some ((`ASCII 'k' | `Arrow `Up), []) | Some (`Tab, [ `Shift ]) ->
-          stay { t with pace = Some (source, (choice + count - 1) mod count) }
-      | Some ((`ASCII 'j' | `Arrow `Down | `Tab), []) ->
-          stay { t with pace = Some (source, (choice + 1) mod count) }
-      | Some (`Enter, []) -> (
-          let label, months = List.nth pace_choices choice in
-          match Cov.rule_for source ~months with
-          | Error why -> (t, unless_blocked env why)
-          | Ok rule ->
-              save_rule
-                ?extend:(if t.pace_mode = Extending then Some months else None)
-                env t source rule
-                (fun name ->
-                  "Monitoring " ^ name ^ ": " ^ label ^ " from " ^ rule.anchor
-                  ^ ". No Scheduled occurrence was created."))
-      | _ -> stay t)
+  let kept = "Expected pace unchanged; no future Scheduled created." in
+  match key with
+  | Some ((`Escape | `ASCII 'q'), []) ->
+      close
+        (match t.pace_mode with
+        | Created -> kept
+        | Extending -> "Extend cancelled; no recurring pattern was selected."
+        | Paced -> "Plan monitoring unchanged.")
+  | Some ((`ASCII 'k' | `Arrow `Up), []) | Some (`Tab, [ `Shift ]) -> move (-1)
+  | Some ((`ASCII 'j' | `Arrow `Down | `Tab), []) -> move 1
+  (* After creation the cadences sit between "this occurrence only" and "undecided". *)
+  | Some (`Enter, []) -> (
+      if created && choice = 0 then close kept
+      else
+        match List.nth_opt pace_choices (if created then choice - 1 else choice) with
+        | None -> (
+            (* LOAM undecided: the cadence template with everyMonths 0. *)
+            match Cov.rule_for source ~months:1 with
+            | Error why -> (t, unless_blocked env why)
+            | Ok template ->
+                save_rule env t source { template with Cov.every_months = 0 } (fun _ ->
+                    "Expected pace: undecided. No future Scheduled created; use e to extend \
+                     explicitly."))
+        | Some (label, months) -> (
+            match Cov.rule_for source ~months with
+            | Error why -> (t, unless_blocked env why)
+            | Ok rule ->
+                save_rule
+                  ?extend:(if t.pace_mode = Extending then Some months else None)
+                  env t source rule
+                  (fun name ->
+                    if created then
+                      "Expected pace: " ^ label ^ " from " ^ rule.anchor
+                      ^ ". No future Scheduled created; use e to extend explicitly."
+                    else
+                      "Monitoring " ^ name ^ ": " ^ label ^ " from " ^ rule.anchor
+                      ^ ". No Scheduled occurrence was created.")))
+  | _ -> (t, Screen.Stay)
 
 (* After a monitoring save the overview follows the source plan's row, which
    may move when its cadence changes the order. *)
 let saved env _geometry result t =
   match (result, t.pending) with
   | Ok (), Some (source, notice, extend) -> (
-      let rows = coverage_rows env in
-      let rec find i = function
-        | [] -> t.coverage_row
-        | (row : Cov.row) :: rest -> if Cov.matches row.rule source then i else find (i + 1) rest
+      let coverage_row =
+        List.find_index (fun (row : Cov.row) -> Cov.matches row.rule source) (coverage_rows env)
+        |> Option.value ~default:t.coverage_row
       in
-      let t =
-        { t with pace = None; pending = None; pace_mode = Paced; coverage_row = find 0 rows }
-      in
+      let t = { t with pace = None; pending = None; pace_mode = Paced; coverage_row } in
       match extend with
       | None -> (t, Screen.Message notice)
-      | Some months ->
-          ( t,
-            Screen.Record_action
-              { action = Screen.Generate_every months; target = Some (Screen.Plan source) } ))
+      | Some months -> (t, on_plan source (Screen.Generate_every months)))
   | Ok (), None -> (t, Screen.Stay)
   | Error why, _ -> ({ t with pending = None }, Screen.Message why)
 
@@ -468,25 +439,23 @@ let pace_paint (env : Screen.env) (geometry : Screen.geometry) t ((source : B.pl
   let choice = Panel.clamp_index ~count:(List.length labels) choice in
   (* LOAM ScheduledReview.summary wording; the amount is Measure-scaled. *)
   let changes =
-    match
-      ( List.filter (fun (_, q) -> Z.sign q < 0) source.changes,
-        List.filter (fun (_, q) -> Z.sign q > 0) source.changes )
-    with
-    | [ (from, _) ], [ (into, q) ] ->
+    match Book_detail.single_move source with
+    | Some (from, into, q) ->
         from ^ " -> " ^ into ^ ": " ^ B.format book source.measure q ^ " " ^ source.measure
-    | _ -> string_of_int (List.length source.changes) ^ " movement change(s)  " ^ source.measure
+    | None -> string_of_int (List.length source.changes) ^ " movement change(s)  " ^ source.measure
   in
   let prompt =
     if created then "The Scheduled occurrence is already published; choose its expected pace."
     else "Choose the expected pace of explicit plans."
   in
-  let header =
-    [
-      (O.Plain, O.clip_text ~width_of width ("Selected: " ^ source.day ^ "  " ^ changes));
-      (O.Status, O.clip_text ~width_of width prompt);
-    ]
+  let selected =
+    (O.Plain, O.clip_text ~width_of width ("Selected: " ^ source.day ^ "  " ^ changes))
   in
-  let header = if height >= 10 then header else List.filteri (fun i _ -> i = 0) header in
+  let header =
+    if height >= 10 then [ selected; (O.Status, O.clip_text ~width_of width prompt) ]
+    else [ selected ]
+  in
+
   let note =
     if height >= 12 then [ (O.Status, "Monitoring only. No future Scheduled is created.") ] else []
   in
@@ -513,6 +482,11 @@ let pace_paint (env : Screen.env) (geometry : Screen.geometry) t ((source : B.pl
 let pace_width width = if width >= 31 then 11 else 0
 let plan_width width = min 28 (max 2 (width - pace_width width - 8))
 let month_window width = max 0 ((width - plan_width width - pace_width width) / 8)
+
+(* The coverage months that fit [width] cells, from the window's offset. *)
+let shown_months t width months =
+  Panel.shown ~start:t.coverage_offset ~capacity:(month_window width) months
+
 let trailing_start selected capacity = if selected < capacity then 0 else selected + 1 - capacity
 
 let flow ~width_of width tokens =
@@ -527,55 +501,77 @@ let flow ~width_of width tokens =
 
 let batch_latest env t =
   match latest_plan env t with
-  | Some p -> (t, Screen.Record_action { action = Screen.Batch; target = Some (Screen.Plan p) })
+  | Some p -> (t, on_plan p Screen.Batch)
   | None ->
       (t, unless_blocked env "Select an explicit Scheduled reference for batch amount editing.")
+
+(* The keys every view shares: monitoring and a new plan. *)
+let monitoring_key env t = function
+  | Some (`ASCII ('p' | 'm'), []) -> change_pace env t
+  | Some (`ASCII 's', []) -> stop_monitoring env t
+  | Some (`ASCII 'n', []) -> (t, Screen.New_plan)
+  | _ -> (t, Screen.Ignored)
+
+(* The overview and Plan Detail act on the series: batch and replenish its latest plan. *)
+let series_key env t = function
+  | Some (`ASCII 'b', []) -> batch_latest env t
+  | Some (`ASCII 'e', []) -> replenish env t
+  | Some (`ASCII 'g', []) ->
+      (t, unless_blocked env "Use e to replenish the selected recurring plan.")
+  | key -> monitoring_key env t key
+
+(* Months and List act on the selected plan. *)
+let record_key (env : Screen.env) t = function
+  | Some (`ASCII 'c', []) -> action env.book t Screen.Pay
+  | Some (`ASCII 'r', []) | Some (`ASCII 'e', [ `Ctrl ]) -> action env.book t Screen.Edit
+  | Some (`ASCII 'x', []) -> action env.book t Screen.Cancel
+  | Some (`ASCII 'b', []) -> action env.book t Screen.Batch
+  | Some (`ASCII 'g', []) -> action env.book t Screen.Generate
+  | Some (`ASCII 'e', []) -> extend_selected env t
+  | key -> monitoring_key env t key
+
+(* A step in the overview or Plan Detail list: a word at either end, pages of 8 rows,
+   Home and End. *)
+let step_row ~count ~at ~first ~last = function
+  | Some ((`ASCII 'k' | `Arrow `Up), []) -> Some (if at = 0 then Error first else Ok (at - 1))
+  | Some ((`ASCII 'j' | `Arrow `Down), []) ->
+      Some (if at + 1 < count then Ok (at + 1) else Error last)
+  | Some (`Page `Up, []) | Some (`ASCII 'u', [ `Ctrl ]) -> Some (Ok (max 0 (at - 8)))
+  | Some (`Page `Down, []) | Some (`ASCII 'd', [ `Ctrl ]) ->
+      Some (Ok (Panel.clamp_index ~count (at + 8)))
+  | Some (`Home, []) -> Some (Ok 0)
+  | Some (`End, []) -> Some (Ok (max 0 (count - 1)))
+  | _ -> None
 
 let handle_coverage (env : Screen.env) t key =
   let stay t = (t, Screen.Stay) and say t m = (t, unless_blocked env m) in
   let count = List.length (coverage_rows env) in
   let row = Panel.clamp_index ~count t.coverage_row in
   let months = match coverage env with Ok (months, _) -> List.length months | Error _ -> 0 in
-  match key with
-  | Some (`ASCII 'k', []) | Some (`Arrow `Up, []) ->
-      if row = 0 then say t "No previous recurring plan."
-      else stay { t with coverage_row = row - 1 }
-  | Some (`ASCII 'j', []) | Some (`Arrow `Down, []) ->
-      if row + 1 < count then stay { t with coverage_row = row + 1 }
-      else say t "No next recurring plan."
-  | Some (`Page `Up, []) | Some (`ASCII 'u', [ `Ctrl ]) ->
-      stay { t with coverage_row = row - min row 8 }
-  | Some (`Page `Down, []) | Some (`ASCII 'd', [ `Ctrl ]) ->
-      stay { t with coverage_row = Panel.clamp_index ~count (row + 8) }
-  | Some (`Home, []) -> stay { t with coverage_row = 0 }
-  | Some (`End, []) -> stay { t with coverage_row = max 0 (count - 1) }
-  | Some (`ASCII 'h', []) | Some (`Arrow `Left, []) ->
-      if t.coverage_offset = 0 then say t "Already at the first coverage month."
-      else stay { t with coverage_offset = t.coverage_offset - 1 }
-  | Some (`ASCII 'l', []) | Some (`Arrow `Right, []) ->
-      if months = 0 then say t "Coverage months are unavailable."
-      else if t.coverage_offset + 1 < months then
-        stay { t with coverage_offset = t.coverage_offset + 1 }
-      else say t "No later coverage month is loaded."
-  | Some (`Enter, []) | Some (`ASCII 'i', []) ->
-      if count = 0 then say t "No recurring plan is selected."
-      else stay { t with view = Plan_view; coverage_row = row; plan_row = 0 }
-  | Some (`ASCII 'f', []) -> say t "The overview always uses the current-open frontier."
-  | Some (`ASCII 'c', []) ->
-      say t "Press Enter to inspect the selected plan before completing one occurrence."
-  | Some (`ASCII 'r', []) ->
-      say t "Press Enter to inspect the selected plan before replacing one occurrence."
-  | Some (`ASCII 'x', []) ->
-      say t "Press Enter to inspect the selected plan before cancelling one occurrence."
-  | Some (`ASCII 'b', []) -> batch_latest env t
-  | Some (`ASCII 'e', []) -> replenish env t
-  | Some (`ASCII 'g', []) -> say t "Use e to replenish the selected recurring plan."
-  | Some (`ASCII ('p' | 'm'), []) -> change_pace env t
-  | Some (`ASCII 's', []) -> stop_monitoring env t
-  | Some (`ASCII 'v', []) -> (toggle_view env env.book t, unless_blocked env "")
-  | Some (`ASCII 'n', []) -> (t, Screen.New_plan)
-  | Some ((`Escape | `ASCII 'q'), []) -> (t, Screen.Back)
-  | _ -> (t, Screen.Ignored)
+  let first = "No previous recurring plan." and last = "No next recurring plan." in
+  match step_row ~count ~at:row ~first ~last key with
+  | Some (Ok coverage_row) -> stay { t with coverage_row }
+  | Some (Error word) -> say t word
+  | None -> (
+      match key with
+      | Some (`ASCII 'h', []) | Some (`Arrow `Left, []) ->
+          if t.coverage_offset = 0 then say t "Already at the first coverage month."
+          else stay { t with coverage_offset = t.coverage_offset - 1 }
+      | Some (`ASCII 'l', []) | Some (`Arrow `Right, []) ->
+          if months = 0 then say t "Coverage months are unavailable."
+          else if t.coverage_offset + 1 < months then
+            stay { t with coverage_offset = t.coverage_offset + 1 }
+          else say t "No later coverage month is loaded."
+      | Some (`Enter, []) | Some (`ASCII 'i', []) ->
+          if count = 0 then say t "No recurring plan is selected."
+          else stay { t with view = Plan_view; coverage_row = row; plan_row = 0 }
+      | Some (`ASCII 'f', []) -> say t "The overview always uses the current-open frontier."
+      | Some (`ASCII (('c' | 'r' | 'x') as k), []) ->
+          let doing = match k with 'c' -> "completing" | 'r' -> "replacing" | _ -> "cancelling" in
+          say t ("Press Enter to inspect the selected plan before " ^ doing ^ " one occurrence.")
+      | Some (`ASCII 'v', []) -> (toggle_view env t, unless_blocked env "")
+      | Some ((`Escape | `ASCII 'q'), []) -> (t, Screen.Back)
+      | key -> series_key env t key)
 
 let handle_plan (env : Screen.env) t key =
   let stay t = (t, Screen.Stay) and say t m = (t, unless_blocked env m) in
@@ -585,37 +581,27 @@ let handle_plan (env : Screen.env) t key =
   let at = Panel.clamp_index ~count t.plan_row in
   let explicit action =
     match selected_entry env { t with plan_row = at } with
-    | Some (Occurrence (p, _)) -> (t, Screen.Record_action { action; target = Some (Screen.Plan p) })
+    | Some (Occurrence (p, _)) -> (t, on_plan p action)
     | Some (Missing_month _) ->
         say t "The selected row is a missing monitored month, not an explicit Scheduled occurrence."
     | None -> say t "Plan details are unavailable."
   in
-  match key with
-  | Some (`ASCII 'k', []) | Some (`Arrow `Up, []) ->
-      if at = 0 then say t "Already at the first plan entry." else stay { t with plan_row = at - 1 }
-  | Some (`ASCII 'j', []) | Some (`Arrow `Down, []) ->
-      if at + 1 < count then stay { t with plan_row = at + 1 }
-      else say t "Already at the last plan entry."
-  | Some (`Page `Up, []) | Some (`ASCII 'u', [ `Ctrl ]) -> stay { t with plan_row = at - min at 8 }
-  | Some (`Page `Down, []) | Some (`ASCII 'd', [ `Ctrl ]) ->
-      stay { t with plan_row = Panel.clamp_index ~count (at + 8) }
-  | Some (`Home, []) -> stay { t with plan_row = 0 }
-  | Some (`End, []) -> stay { t with plan_row = max 0 (count - 1) }
-  | Some (`ASCII ('h' | 'l'), []) | Some (`Arrow (`Left | `Right), []) ->
-      say t "Plan Detail uses one vertical plan list; j/k moves the selection."
-  | Some ((`Enter | `ASCII 'c'), []) -> explicit Screen.Pay
-  | Some (`ASCII 'r', []) -> explicit Screen.Edit
-  | Some (`ASCII 'x', []) -> explicit Screen.Cancel
-  | Some (`ASCII 'b', []) -> batch_latest env t
-  | Some (`ASCII 'e', []) -> replenish env t
-  | Some (`ASCII 'g', []) -> say t "Use e to replenish the selected recurring plan."
-  | Some (`ASCII ('p' | 'm'), []) -> change_pace env t
-  | Some (`ASCII 's', []) -> stop_monitoring env t
-  | Some (`ASCII 'f', []) ->
-      say t "Plan Detail always shows the selected plan's current-open occurrences."
-  | Some ((`Escape | `ASCII ('q' | 'v')), []) -> stay { t with view = Coverage_view; plan_row = 0 }
-  | Some (`ASCII 'n', []) -> (t, Screen.New_plan)
-  | _ -> (t, Screen.Ignored)
+  let first = "Already at the first plan entry." and last = "Already at the last plan entry." in
+  match step_row ~count ~at ~first ~last key with
+  | Some (Ok plan_row) -> stay { t with plan_row }
+  | Some (Error word) -> say t word
+  | None -> (
+      match key with
+      | Some (`ASCII ('h' | 'l'), []) | Some (`Arrow (`Left | `Right), []) ->
+          say t "Plan Detail uses one vertical plan list; j/k moves the selection."
+      | Some ((`Enter | `ASCII 'c'), []) -> explicit Screen.Pay
+      | Some (`ASCII 'r', []) -> explicit Screen.Edit
+      | Some (`ASCII 'x', []) -> explicit Screen.Cancel
+      | Some (`ASCII 'f', []) ->
+          say t "Plan Detail always shows the selected plan's current-open occurrences."
+      | Some ((`Escape | `ASCII ('q' | 'v')), []) ->
+          stay { t with view = Coverage_view; plan_row = 0 }
+      | key -> series_key env t key)
 
 let coverage_paint (env : Screen.env) (geometry : Screen.geometry) t =
   let width_of = geometry.width_of and width, height = geometry.content in
@@ -649,11 +635,7 @@ let coverage_paint (env : Screen.env) (geometry : Screen.geometry) t =
   | Ok (months, rows) ->
       let count = List.length rows in
       let selected = Panel.clamp_index ~count t.coverage_row in
-      let shown_months =
-        List.filteri
-          (fun i _ -> i >= t.coverage_offset && i - t.coverage_offset < month_window inner_w)
-          months
-      in
+      let shown_months = shown_months t inner_w months in
       let capacity = max 1 (inner_h - if inner_h >= 2 then 1 else 0) in
       let start = trailing_start selected capacity in
       let pace_w = pace_width inner_w and plan_w = plan_width inner_w in
@@ -663,9 +645,7 @@ let coverage_paint (env : Screen.env) (geometry : Screen.geometry) t =
       in
       let line index (row : Cov.row) =
         let cells =
-          List.filteri
-            (fun i _ -> i >= t.coverage_offset && i - t.coverage_offset < List.length shown_months)
-            row.cells
+          Panel.shown ~start:t.coverage_offset ~capacity:(List.length shown_months) row.cells
         in
         let text =
           (if index = selected then "> " else "  ")
@@ -679,25 +659,25 @@ let coverage_paint (env : Screen.env) (geometry : Screen.geometry) t =
         if rows = [] then [ (O.Status, "No recurring plans are being monitored.") ]
         else
           (if inner_h >= 2 then [ (O.Status, header) ] else [])
-          @ List.filteri (fun i _ -> i >= start && i - start < capacity) (List.mapi line rows)
+          @ Panel.shown ~start ~capacity (List.mapi line rows)
       in
-      let more = (if start > 0 then " ▲" else "") ^ if start + capacity < count then " ▼" else "" in
       Panel.frame_rows ~inset:0 ~width_of ~width ~height:panel_h ~focused:true
         ~bottom_label:
-          ((if count = 0 then "0/0" else Printf.sprintf "%d/%d" (selected + 1) count) ^ more)
+          ((if count = 0 then "0/0" else Printf.sprintf "%d/%d" (selected + 1) count)
+          ^ Panel.more ~start ~capacity count)
         ~title:(Printf.sprintf "Monitored plans (%d)" count)
         body
       @ legend
 
+(* The grouped amount of a plan that moves from one Locus into one, else how many changes it has. *)
+let plan_amount book (p : B.plan) =
+  match Book_detail.single_move p with
+  | Some (_, _, q) -> Book_display.format_money book p.measure q ^ " " ^ p.measure
+  | None -> Printf.sprintf "split (%d)" (List.length p.changes)
+
 let entry_quantity book = function
   | Missing_month _ -> "—"
-  | Occurrence (p, _) -> (
-      match
-        ( List.filter (fun (_, q) -> Z.sign q < 0) p.B.changes,
-          List.filter (fun (_, q) -> Z.sign q > 0) p.B.changes )
-      with
-      | [ _ ], [ (_, q) ] -> Book_display.format_money book p.measure q ^ " " ^ p.measure
-      | _ -> Printf.sprintf "split (%d)" (List.length p.changes))
+  | Occurrence (p, _) -> plan_amount book p
 
 let plan_paint (env : Screen.env) (geometry : Screen.geometry) t =
   let width_of = geometry.width_of and width, height = geometry.content in
@@ -759,11 +739,12 @@ let plan_paint (env : Screen.env) (geometry : Screen.geometry) t =
           [ (O.Status, " No current-open occurrences or monitored gaps in the loaded horizon.") ]
         else
           (if show_header then [ (O.Status, "  " ^ cells "Date/Month" "Status" "Amount") ] else [])
-          @ List.filteri (fun i _ -> i >= start && i - start < capacity) (List.mapi line entries)
+          @ Panel.shown ~start ~capacity (List.mapi line entries)
       in
-      let more = (if start > 0 then " ▲" else "") ^ if start + capacity < total then " ▼" else "" in
       Panel.frame_rows ~inset:0 ~width_of ~width ~height:panel_h ~focused:true
-        ~bottom_label:((if total = 0 then "0/0" else Printf.sprintf "%d/%d" (at + 1) total) ^ more)
+        ~bottom_label:
+          ((if total = 0 then "0/0" else Printf.sprintf "%d/%d" (at + 1) total)
+          ^ Panel.more ~start ~capacity total)
         ~title:"Occurrences / monitored gaps" body
       @ legend
 
@@ -779,7 +760,7 @@ let list_shape (p : B.plan) =
   if negative = [] || positive = [] then String.concat "," (negative @ positive)
   else String.concat "," negative ^ " -> " ^ String.concat "," positive
 
-let list_amount book (p : B.plan) = entry_quantity book (Occurrence (p, true))
+let plans_of rows = List.filter_map (function RB.Scheduled_plan p -> Some p | _ -> None) rows
 
 let side_by_side ~height left_width left_rows right_rows =
   let pad rows = rows @ List.init (max 0 (height - List.length rows)) (fun _ -> (O.Plain, "")) in
@@ -792,7 +773,7 @@ let list_paint (env : Screen.env) (geometry : Screen.geometry) t =
   let book = env.book and width_of = geometry.width_of in
   let width, height = geometry.content in
   let rows = rows book t in
-  let plans = List.filter_map (function RB.Scheduled_plan p -> Some p | _ -> None) rows in
+  let plans = plans_of rows in
   let names = loci book t in
   let detail_height =
     if height < 13 then 0
@@ -832,10 +813,10 @@ let list_paint (env : Screen.env) (geometry : Screen.geometry) t =
       in
       styled_line ~selected:(i = selected && active) inner_w [ marker; (O.Plain, label i) ]
     in
-    let more = (if start > 0 then " ▲" else "") ^ if start + capacity < total then " ▼" else "" in
     Panel.frame_rows ~inset:0 ~width_of ~width:pane_w ~height:panel_h ~focused:active
       ~title:(Printf.sprintf "Loci (%d)" (List.length names))
-      ~bottom_label:(Printf.sprintf "%d/%d%s" (selected + 1) total more)
+      ~bottom_label:
+        (Printf.sprintf "%d/%d%s" (selected + 1) total (Panel.more ~start ~capacity total))
       (List.init (max 0 (min capacity (total - start))) (fun i -> line (start + i)))
   in
   let occurrence_panel pane_w =
@@ -850,7 +831,7 @@ let list_paint (env : Screen.env) (geometry : Screen.geometry) t =
       min
         (max 0 (inner_w - 24))
         (min 22
-           (max 12 (List.fold_left (fun w p -> max w (width_of (list_amount book p))) 0 plans)))
+           (max 12 (List.fold_left (fun w p -> max w (width_of (plan_amount book p))) 0 plans)))
     in
     let shape_w = max 0 (inner_w - 2 - 14 - qty_w) in
     let amount_span room amount =
@@ -871,12 +852,12 @@ let list_paint (env : Screen.env) (geometry : Screen.geometry) t =
         if index = at then if active then (O.Active, "> ") else (O.Chrome, "* ") else (O.Plain, "  ")
       in
       let spans =
-        if tabular then cells p.B.day (list_shape p) (list_amount book p)
+        if tabular then cells p.B.day (list_shape p) (plan_amount book p)
         else
           [
             (O.Heading, p.day);
             (O.Plain, " ");
-            amount_span (max 0 (inner_w - 13)) (list_amount book p);
+            amount_span (max 0 (inner_w - 13)) (plan_amount book p);
           ]
       in
       styled_line ~selected:(index = at && active) inner_w (marker :: spans)
@@ -902,12 +883,13 @@ let list_paint (env : Screen.env) (geometry : Screen.geometry) t =
       else
         (if show_header then [ (O.Chrome, "  " ^ O.spans_text (cells "Date" "Shape" "Amount")) ]
          else [])
-        @ List.filteri (fun i _ -> i >= start && i - start < capacity) (List.mapi line plans)
+        @ Panel.shown ~start ~capacity (List.mapi line plans)
     in
-    let more = (if start > 0 then " ▲" else "") ^ if start + capacity < total then " ▼" else "" in
     Panel.frame_rows ~inset:0 ~width_of ~width:pane_w ~height:panel_h ~focused:active
       ~title:(Printf.sprintf "Scheduled (%d)" total)
-      ~bottom_label:((if total = 0 then "0/0" else Printf.sprintf "%d/%d" (at + 1) total) ^ more)
+      ~bottom_label:
+        ((if total = 0 then "0/0" else Printf.sprintf "%d/%d" (at + 1) total)
+        ^ Panel.more ~start ~capacity total)
       body
   in
   let panels =
@@ -956,10 +938,7 @@ let handle_months (env : Screen.env) (geometry : Screen.geometry) t key =
   match key with
   | Some ((`Escape | `ASCII 'q'), []) ->
       if detail then stay { t with pane = List_pane; scroll = 0 } else (t, Screen.Back)
-  | Some (`ASCII 'b', []) -> action book t Screen.Batch
-  | Some (`ASCII 'g', []) -> action book t Screen.Generate
-  | Some (`ASCII 'v', []) ->
-      (toggle_view env book { t with pane = List_pane; scroll = 0 }, unless_blocked env "")
+  | Some (`ASCII 'v', []) -> (toggle_view env t, unless_blocked env "")
   | Some (((`ASCII ('h' | 'l') | `Arrow (`Left | `Right)) as k), []) when not detail -> (
       let delta = match k with `ASCII 'h' | `Arrow `Left -> -1 | _ -> 1 in
       match Months.shift t.months delta with
@@ -968,15 +947,8 @@ let handle_months (env : Screen.env) (geometry : Screen.geometry) t key =
   | Some (`ASCII ('f' | '/'), []) ->
       (t, unless_blocked env "Months uses all current-open plans; v opens filtered List.")
   | Some (`Enter, []) -> action book t Screen.Pay
-  | Some (`ASCII 'r', []) -> action book t Screen.Edit
   | Some ((`ASCII ('h' | 'l') | `Arrow (`Left | `Right)), []) ->
       stay { t with pane = List_pane; scroll = 0 }
-  | Some (`ASCII 'c', []) -> action book t Screen.Pay
-  | Some (`ASCII 'x', []) -> action book t Screen.Cancel
-  | Some (`ASCII 'e', []) -> extend_selected env t
-  | Some (`ASCII ('p' | 'm'), []) -> change_pace env t
-  | Some (`ASCII 's', []) -> stop_monitoring env t
-  | Some (`ASCII 'e', [ `Ctrl ]) -> action book t Screen.Edit
   | Some (`ASCII 'i', []) -> stay { t with pane = Detail_pane; origin = List_pane; scroll = 0 }
   | Some (((`Home | `End | `Page _ | `ASCII ('j' | 'k') | `Arrow (`Up | `Down)) as k), [])
   | Some ((`ASCII ('u' | 'd') as k), [ `Ctrl ]) ->
@@ -992,8 +964,7 @@ let handle_months (env : Screen.env) (geometry : Screen.geometry) t key =
       stay
         (if detail then { t with pane = List_pane; scroll = 0 }
          else { t with pane = Detail_pane; origin = List_pane; scroll = 0 })
-  | Some (`ASCII 'n', []) -> (t, Screen.New_plan)
-  | _ -> (t, Screen.Ignored)
+  | key -> record_key env t key
 
 let handle_list (env : Screen.env) (geometry : Screen.geometry) t key =
   let book = env.book and stay t = (t, Screen.Stay) in
@@ -1003,11 +974,8 @@ let handle_list (env : Screen.env) (geometry : Screen.geometry) t key =
     synced book (with_browser { t with scroll = 0 } (RB.move (browser t) (rows book t) delta))
   in
   let move_loci delta =
-    let last = List.length (loci book t) and row = locus_row book t in
-    let row =
-      if delta > 0 then row + min delta (last - row) else if delta < -row then 0 else row + delta
-    in
-    set_locus book t row
+    set_locus book t
+      (Panel.move ~last:(List.length (loci book t)) ~position:(locus_row book t) delta)
   in
   match key with
   | Some ((`Escape | `ASCII 'q'), []) ->
@@ -1027,19 +995,8 @@ let handle_list (env : Screen.env) (geometry : Screen.geometry) t key =
   | Some (`ASCII 'e', [ `Ctrl ])
     when t.pane = Loci_pane ->
       (t, unless_blocked env "Focus the Scheduled pane with l before acting on an occurrence.")
-  | Some (`ASCII 'c', []) -> action book t Screen.Pay
-  | Some (`ASCII 'r', []) -> action book t Screen.Edit
-  | Some (`ASCII 'x', []) -> action book t Screen.Cancel
-  | Some (`ASCII 'b', []) -> action book t Screen.Batch
-  | Some (`ASCII 'g', []) -> action book t Screen.Generate
-  | Some (`ASCII 'e', []) -> extend_selected env t
-  | Some (`ASCII ('p' | 'm'), []) -> change_pace env t
-  | Some (`ASCII 's', []) -> stop_monitoring env t
-  | Some (`ASCII 'e', [ `Ctrl ]) -> action book t Screen.Edit
-  | Some (`ASCII 'n', []) -> (t, Screen.New_plan)
   | Some (`ASCII '/', []) -> stay { t with search = Some (browser t).query }
-  | Some (`ASCII 'v', []) ->
-      (toggle_view env book { t with pane = List_pane; scroll = 0 }, unless_blocked env "")
+  | Some (`ASCII 'v', []) -> (toggle_view env t, unless_blocked env "")
   | Some (((`Home | `End | `Page _ | `ASCII ('j' | 'k') | `Arrow (`Up | `Down)) as k), [])
   | Some ((`ASCII ('u' | 'd') as k), [ `Ctrl ]) ->
       if detail then
@@ -1049,7 +1006,7 @@ let handle_list (env : Screen.env) (geometry : Screen.geometry) t key =
       else
         let delta = Ui_input.motion_delta ~page:8 k in
         stay (if t.pane = Loci_pane then move_loci delta else move_rows delta)
-  | _ -> (t, Screen.Ignored)
+  | key -> record_key env t key
 
 let handle (env : Screen.env) (geometry : Screen.geometry) t input =
   match t.search with
@@ -1068,9 +1025,8 @@ let handle (env : Screen.env) (geometry : Screen.geometry) t input =
 let enter ~focus_day t =
   let list =
     match t.list.day with
-    | None -> t.list
-    | Some day when day = focus_day -> t.list
-    | Some _ -> RB.with_locus { t.list with day = Some focus_day } None
+    | Some day when day <> focus_day -> RB.with_locus { t.list with day = Some focus_day } None
+    | _ -> t.list
   in
   {
     t with
@@ -1089,27 +1045,19 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
   let width, height = geometry.content in
   let t = synced book t in
   let rows = rows book t in
-  let is_detail = t.pane = Detail_pane in
   match (t.pace, t.view) with
   | Some chooser, _ -> pace_paint env geometry t chooser
   | None, Coverage_view -> coverage_paint env geometry t
   | None, Plan_view -> plan_paint env geometry t
-  | None, Months_view ->
-      if is_detail then
-        Panel.frame ~width_of ~width ~height ~focused:true ~title:"Selected Scheduled"
-          ~scroll:t.scroll ~selected:None
-          (detail_rows ~width_of ~width book t)
-      else
-        let plans = List.filter_map (function RB.Scheduled_plan p -> Some p | _ -> None) rows in
-        Months.screen ~book ~plans ~dimensions:(width, height) ~width_of
-          ~selected:(selected_plan book t) t.months
-  | None, List_view ->
+  | None, (Months_view | List_view) when t.pane = Detail_pane ->
       (* [i]/[Tab]/[w] retain the exact full-detail text and scroll. *)
-      if is_detail then
-        Panel.frame ~width_of ~width ~height ~focused:true ~title:"Selected Scheduled"
-          ~scroll:t.scroll ~selected:None
-          (detail_rows ~width_of ~width book t)
-      else list_paint env geometry t
+      Panel.frame ~width_of ~width ~height ~focused:true ~title:"Selected Scheduled"
+        ~scroll:t.scroll ~selected:None
+        (detail_rows ~width_of ~width book t)
+  | None, Months_view ->
+      Months.screen ~book ~plans:(plans_of rows) ~dimensions:(width, height) ~width_of
+        ~selected:(selected_plan book t) t.months
+  | None, List_view -> list_paint env geometry t
 
 let footer (geometry : Screen.geometry) t =
   let width = fst geometry.screen in
@@ -1215,12 +1163,7 @@ let view env (geometry : Screen.geometry) t =
                "Monitoring only; the published Scheduled occurrence is unchanged."
              else "Monitoring only; Scheduled occurrences are unchanged.")
       | Coverage_view, _, Ok (months, _) ->
-          let width = max 0 (fst geometry.content - 2) in
-          let shown =
-            List.filteri
-              (fun i _ -> i >= t.coverage_offset && i - t.coverage_offset < month_window width)
-              months
-          in
+          let shown = shown_months t (max 0 (fst geometry.content - 2)) months in
           let window =
             match shown with
             | [] -> if months = [] then "(empty loaded horizon)" else "(widen for months)"

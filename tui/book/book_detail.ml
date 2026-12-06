@@ -14,6 +14,12 @@ let quantity ~book ~measure locus =
 
 let positive_total = List.fold_left (fun n v -> if Z.sign v > 0 then Z.add n v else n) Z.zero
 
+let single_move (plan : B.plan) =
+  let side sign = List.filter (fun (_, q) -> Z.sign q = sign) plan.changes in
+  match (side (-1), side 1) with
+  | [ (from, _) ], [ (into, amount) ] -> Some (from, into, amount)
+  | _ -> None
+
 let signed book measure amount =
   (if Z.sign amount > 0 then "+" else "") ^ B.format book measure amount ^ " " ^ measure
 
