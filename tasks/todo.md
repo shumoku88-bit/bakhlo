@@ -42,6 +42,10 @@
 - 予算配分・振替・消化・routing・Budget Window：必要になるまで作らない。
 - 表示幅：表が1文字でもずれたら、`cli/width.ml`の手で選んだ範囲を、qemacsのように版の名前つきで
   EastAsianWidth.txtから生成した表に替える（違いはそのファイルの冒頭）。
+- ReportsのTrend / Locus：使っていない（moko、2026-12-07。Daily Paceの推移は別で、よく使う）。
+  急いで消さない。消すなら約2,900行（画面、`household/trend`、`test/reports/trend-*`、`ui_chart`の
+  複数系列と`Series`の色、shellの行き先）、book.txtと設定の移行なし。`AGENTS.md`の2026-10-22の
+  「Trend look」も外す。
 
 ## 要判断
 
