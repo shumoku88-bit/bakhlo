@@ -11,6 +11,21 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/observe (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old and new Observe editors were driven side by side: 20,000 editors per seed (opened
+  empty or on a Balances coordinate, three books), 40 steps each of random keys (Tab and
+  Shift-Tab through the six stops, e/E, arrows, Enter, Escape, typing), field contents
+  good and bad, publish outcomes, reloads, a changed revision and stopped writes, comparing
+  state, request, footer, overlay and caret after every step. Compared without sharing:
+  with it the bytes differed only where the new form reuses one string for a field
+  and the draft. Three seeds, 2,400,000 steps, 4,478 in Preview, 282 publications, 829
+  stops, 0 differences. Shift-Tab going back two stops gave 82,272 differences in 800,000;
+  E no longer counting as Edit gave 389.
+- Not timed: the same calls in the same order.
+- CI for `e0b1675` passed.
+
 ## Finish tui/screens/exchange (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

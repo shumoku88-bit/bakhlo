@@ -37,7 +37,7 @@
   2026-12-06）：部品込みで371行。
   同じときに：日付の確かめ（`Day.is_valid`）と短い表示（`tui/book/day_text`）は1か所に、レポート画面の
   ヘルプとスクロールの一歩（1通り、moko の決定、2026-12-06）は`report_frame`/`report_period`に寄せた。期間キーの受け方は各画面に書く。
-  `screens`は小さいものから：observe → settlements → loci → attention → balances →
+  `screens`は小さいものから：settlements → loci → attention → balances →
   scheduled → actual → pace → editors → reports。
 
 ## きっかけを待つ
