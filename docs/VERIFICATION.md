@@ -11,6 +11,21 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Edit_flow in the reversal session (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- A throwaway executable drove the old (HEAD) and new reversal sessions with the same
+  random keys (up to 40 per session, entries of 2 to 10 postings in one or two Measures,
+  terminal sizes from 32×12 to 120×40, writes sometimes stopped, start days valid and not):
+  outcome, Publish payload, Preview state, day, footer and screen after every key. Three
+  seeds of 20,000 sessions: 1,354,987 answers, 836 publications, 0 differences. Keeping the
+  previous action when the Preview reopens gave 1,378 differences in 449,198.
+- 200,000 Preview keys with a screen after each (old against new, three runs): 65.87/62.80/
+  62.69 s against 66.07/62.57/62.75 s.
+- Lines: the session 137 → 100; the three sessions on `Edit_flow` 363 → 259, and with its 113
+  lines 9 more than before.
+- CI for `cbcde84` (with `52c7e88`) passed.
+
 ## Edit_flow on two editors, a trial (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

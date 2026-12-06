@@ -1,21 +1,14 @@
 (* Local reversal review; only the existing publisher constructs the durable inverse. *)
 module B = Bakhlo_household.Book
-module Day = Bakhlo_household.Day
-module A = Draft
-module O = Ui_render
 module Form = Ui_form
-module Panel = Ui_panel
-
-let tr = Ui_text.tr
+module Flow = Edit_flow
 
 type t = {
   book : B.t;
   target : B.entry;
   base_revision : string;
-  form : Form.t;
-  preview : bool;
-  scroll : int;
-  action : int;
+  flow : Flow.t;
+  action : int;  (** The Preview's choice: 0 Publish, 1 Edit, 2 Cancel. *)
 }
 
 type outcome = Updated of t | Closed | Publish of string * string * string
@@ -31,25 +24,25 @@ let create ~book ~base_revision ~day (target : B.entry) =
         ]
       ()
   in
-  { book; target; base_revision; form; preview = false; scroll = 0; action = 0 }
+  { book; target; base_revision; flow = Flow.create form; action = 0 }
 
-let is_preview t = t.preview
+let is_preview t = t.flow.preview
 let base_revision t = t.base_revision
-let day t = Option.value ~default:"" (Form.get_text t.form "date")
-let edit t = { t with preview = false; form = Form.set_focused (Form.set_notice t.form "") 0 }
+let day t = Flow.text t.flow "date"
+let edit t = { t with flow = Flow.edit t.flow }
 let with_publish_error = edit
+let stopped = "Writes stopped; draft retained."
 
 let dimensions (width, height) =
   if width >= 76 && height >= 19 then (min 72 (width - 4), min 24 (height - 2))
   else (max 0 width, max 0 height)
 
-let posting t inverse original =
-  let quantity = original.B.amount in
-  let quantity = if inverse then Z.neg quantity else quantity in
-  let measure = original.B.measure in
-  original.B.locus ^ "  "
+let posting t inverse (original : B.posting) =
+  let quantity = if inverse then Z.neg original.amount else original.amount in
+  original.locus ^ "  "
   ^ (if Z.sign quantity > 0 then "+" else "")
-  ^ B.format t.book measure quantity ^ " " ^ measure
+  ^ B.format t.book original.measure quantity
+  ^ " " ^ original.measure
 
 let review_rows t =
   [
@@ -65,73 +58,43 @@ let review_rows t =
   @ [ ""; "Inverse postings:" ]
   @ List.map (posting t true) t.target.effects
 
-let viewport ~dimensions:(width, height) ~width_of t =
-  let rows = List.concat_map (O.wrap_text ~width_of (max 1 (width - 6))) (review_rows t) in
-  (rows, Panel.preview_window ~height ~count:(List.length rows) ~scroll:t.scroll ())
-
-let with_notice t notice = { t with form = Form.set_notice t.form (tr notice) }
-
-let handle ~blocked ~dimensions:((width, height) as dimensions) ~width_of t input =
-  let _, view = viewport ~dimensions ~width_of t in
-  let t = { t with scroll = view.start } in
+let handle ~blocked ~dimensions ~width_of t input =
+  let flow, view = Flow.review ~dimensions ~width_of (review_rows t) t.flow in
+  let t = { t with flow } in
   match input with
   | `Key (`ASCII ('q' | 'Q'), []) -> Closed
-  | `Key (`Escape, []) -> if t.preview then Updated (edit t) else Closed
-  | _ when not t.preview -> (
-      match Form.handle_input t.form input with
-      | Form.Cancel -> Closed
-      | Form.Updated form -> Updated { t with form }
-      | Form.Submit form -> (
-          let t = { t with form } in
-          if blocked then Updated (with_notice t "Writes stopped; draft retained.")
-          else
-            match Day.normalize (day t) with
-            | Error _ -> Updated (with_notice t "Enter a real Gregorian date.")
-            | Ok day when not (Day.is_valid day) ->
-                Updated (with_notice t "Enter a real Gregorian date.")
-            | Ok day ->
-                Updated
-                  {
-                    t with
-                    preview = true;
-                    scroll = 0;
-                    action = 0;
-                    form = Form.set_notice (Form.set_text t.form "date" day) "";
-                  }))
+  | `Key (`Escape, []) -> if is_preview t then Updated (edit t) else Closed
+  | _ when not (is_preview t) -> (
+      match Flow.submit_date ~blocked ~stopped flow input with
+      | `Cancel -> Closed
+      | `Flow flow -> Updated { t with flow; action = (if flow.preview then 0 else t.action) })
   | `Key (`ASCII ('e' | 'E'), []) -> Updated (edit t)
   | `Key ((`Tab | `Arrow `Right), []) -> Updated { t with action = (t.action + 1) mod 3 }
   | `Key (`Tab, [ `Shift ]) | `Key (`Arrow `Left, []) ->
       Updated { t with action = (t.action + 2) mod 3 }
-  | `Key ((`Arrow (`Up | `Down) | `ASCII ('j' | 'k') | `Page _ | `Home | `End), [])
-  | `Key (`ASCII ('u' | 'd'), [ `Ctrl ]) ->
-      Updated { t with scroll = Panel.review_scroll view input }
-  | `Key (`Enter, []) ->
-      if t.action = 1 then Updated (edit t)
-      else if t.action = 2 then Closed
-      else if blocked then Updated (with_notice t "Writes stopped; draft retained.")
-      else if width < 32 || height < 12 || view.capacity = 0 || (height < 16 && view.last > 0) then
-        Updated (with_notice t "Enlarge terminal to review.")
-      else if view.start < view.last then
-        Updated (with_notice t "Review to the end before Publish.")
-      else Publish (t.target.id, day t, t.base_revision)
+  | `Key (`ASCII ('u' | 'd'), [ `Ctrl ]) -> Updated { t with flow = Flow.scroll view input flow }
+  | _ when Flow.review_key input -> Updated { t with flow = Flow.scroll view input flow }
+  | `Key (`Enter, []) when t.action = 1 -> Updated (edit t)
+  | `Key (`Enter, []) when t.action = 2 -> Closed
+  | `Key (`Enter, []) -> (
+      match
+        Flow.ready ~blocked ~stopped ~smallest:(32, 12) ~tall:16
+          ~enlarge:"Enlarge terminal to review." ~unread:"Review to the end before Publish."
+          ~dimensions view
+      with
+      | Error notice -> Updated { t with flow = Flow.with_notice flow notice }
+      | Ok () -> Publish (t.target.id, day t, t.base_revision))
   | _ -> Updated t
 
 let footer t =
-  if t.preview then [ "j/k PgUp/Dn Home/End review"; "Enter action  Tab  Esc/e edit  q keep" ]
+  if is_preview t then [ "j/k PgUp/Dn Home/End review"; "Enter action  Tab  Esc/e edit  q keep" ]
   else [ "Enter preview  Tab action  Esc/q keep"; "Only the reversal date is editable" ]
 
-let screen ~dimensions:((width, height) as dimensions) ~width_of t =
-  let rows =
-    if not t.preview then Form.render_panel ~width_of ~width ~height t.form
-    else
-      let rows, view = viewport ~dimensions ~width_of t in
-      let actions =
-        [ "Publish"; "Edit"; "Cancel" ]
-        |> List.mapi (fun i label -> if t.action = i then "[" ^ label ^ "]" else label)
-        |> String.concat "  "
-      in
-      Panel.preview ~width_of ~width ~height ~title:"Actual / Reverse / Preview" ~scroll:view.start
-        ~notice:(Form.notice t.form) ~action:(" " ^ actions) rows
+let screen ~dimensions ~width_of t =
+  let action =
+    [ "Publish"; "Edit"; "Cancel" ]
+    |> List.mapi (fun i label -> if t.action = i then "[" ^ label ^ "]" else label)
+    |> String.concat "  "
   in
-  List.filteri (fun i _ -> i < max 0 height) rows
-  |> List.map (fun (style, text) -> (style, O.pad ~width_of width text))
+  Flow.screen ~dimensions ~width_of ~title:"Actual / Reverse / Preview" ~action:(" " ^ action)
+    (review_rows t) t.flow
