@@ -11,6 +11,18 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Merchant party id typed as in every input box (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- Two checks in the Event Merchant scenario: 食 then Backspace leaves the party id as
+  it was (merch-backspace-whole-character), and Ctrl-a types nothing
+  (merch-ctrl-types-nothing). On the previous code each fails on its own (the first
+  run alone, then the second with the first removed): Backspace took one byte of 食
+  and left two broken bytes, and Ctrl-a typed "a".
+- The party id now also refuses control characters, as every input box does
+  (Line_edit.typed); the 80-byte limit is unchanged.
+- CI for `4fbd111` passed.
+
 ## Finish tui/screens/editors (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

@@ -106,24 +106,19 @@ let review_visible ~width ~height ~width_of t =
 let handle ~blocked ~dimensions:(width, height) ~width_of t (input : Ui_input.input) : outcome =
   match t.mode with
   | Editing -> (
-      (* The party id takes at most 80 bytes; Nonmerchant has none. *)
-      let party text =
-        if t.choice = Merchant && String.length t.party_input < 80 then
-          Updated { t with party_input = t.party_input ^ text; notice = "" }
-        else Updated t
-      in
       match input with
       | `Key (`ASCII ('q' | 'Q'), []) | `Key (`Escape, []) -> Closed
       | `Key (`Tab, _) -> Updated { t with choice = next_choice t.choice; notice = "" }
-      | `Key (`Backspace, _) when t.choice = Merchant ->
-          let len = String.length t.party_input in
-          Updated { t with party_input = String.sub t.party_input 0 (max 0 (len - 1)); notice = "" }
-      | `Key (`ASCII c, _) when c >= ' ' && c <= '~' -> party (String.make 1 c)
-      | `Key (`Uchar u, _) -> party (O.utf8 u)
       | `Key (`Enter, []) -> (
           match draft_disposition t with
           | Ok _ -> Updated { t with mode = Preview; notice = "" }
           | Error message -> Updated { t with notice = message })
+      (* The party id is typed as in every input box, up to 80 bytes; Nonmerchant has none. *)
+      | `Key (key, []) when t.choice = Merchant -> (
+          match Line_edit.at_end t.party_input key with
+          | Some party_input when key = `Backspace || String.length t.party_input < 80 ->
+              Updated { t with party_input; notice = "" }
+          | _ -> Updated t)
       | _ -> Updated t)
   | Preview -> (
       match input with

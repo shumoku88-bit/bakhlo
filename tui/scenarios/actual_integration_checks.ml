@@ -1589,6 +1589,20 @@ let event_merchant_integration_checks ~width_of ~directory () =
       tab_merch [ 's'; 'a'; 'n'; 'w'; 'a' ]
   in
 
+  (* Backspace takes back a whole character, and a key with Ctrl types nothing. *)
+  let party_after keys =
+    match
+      session_of (List.fold_left (fun s key -> Option.get (H.handle ~width_of s key)) typed keys)
+    with
+    | Some (E.Event_merchant ed) -> Merchant.party_input ed
+    | _ -> failwith "merch-party-ed-lost"
+  in
+  require
+    (party_after [ `Key (`Uchar (Uchar.of_int 0x98DF), []) ] = "sanwa\xe9\xa3\x9f"
+    && party_after [ `Key (`Uchar (Uchar.of_int 0x98DF), []); `Key (`Backspace, []) ] = "sanwa")
+    "merch-backspace-whole-character";
+  require (party_after [ `Key (`ASCII 'a', [ `Ctrl ]) ] = "sanwa") "merch-ctrl-types-nothing";
+
   (* Cancel leaves disk unchanged *)
   let cancelled = Option.get (H.handle ~width_of typed (`Key (`Escape, []))) in
   require (no_modal cancelled && F.read path = initial_bytes) "merch-cancel-preserves-disk";
