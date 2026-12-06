@@ -11,6 +11,19 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/day (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old and new Selected Day screens were driven side by side on random books (up to 40
+  entries and 6 Scheduled plans over three days): 4,000 books × 60 steps of random keys
+  (scrolling, panes, search typing, record actions), re-entries, reloads (blocked or not)
+  and resizes, comparing the state, the request, the drawn rows, footer, overlay and caret
+  after every step. Three seeds, 720,000 steps (about 30% with search open), 0 differences.
+  A page one row longer gave 11,076 differences in 240,000; Escape keeping the search text
+  gave 39,158.
+- Not timed: the same calls in the same order.
+- CI for `9393c61` passed.
+
 ## Finish tui/screens/home (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

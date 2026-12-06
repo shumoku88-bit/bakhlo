@@ -30,10 +30,10 @@ let create () =
     parent = None;
   }
 
+(* Entering a day starts fresh but keeps the browser: selection, search, order. *)
 let enter route ~focus_day:_ t =
   match route with
-  | Screen.Selected_day day ->
-      { t with day; pane = List; list_scroll = 0; scroll = 0; search = None; parent = None }
+  | Screen.Selected_day day -> { (create ()) with day; browser = t.browser }
   | _ -> t
 
 let browser t = t.browser
@@ -65,7 +65,6 @@ let drill ~entry ~parent t =
 let book_changed ~before:_ ~after t = (synced after { t with scroll = 0 }, "")
 let reloaded env t = ((if env.Screen.blocked then t else { t with scroll = 0 }), Screen.Stay)
 let saved _env _geometry _result t = (t, Screen.Stay)
-let input_text value = function `Key (key, []) -> Line_edit.at_end value key | _ -> None
 
 let handle (env : Screen.env) (geometry : Screen.geometry) t input =
   let book = env.book in
@@ -95,18 +94,16 @@ let handle (env : Screen.env) (geometry : Screen.geometry) t input =
   match t.search with
   | Some value -> (
       match input with
-      | `Key (`Escape, []) ->
-          stay
-            (synced book { t with browser = RB.with_query t.browser ""; search = None; scroll = 0 })
-      | `Key (`Enter, []) ->
+      | `Key (((`Escape | `Enter) as key), []) ->
+          let query = if key = `Enter then value else "" in
           stay
             (synced book
-               { t with browser = RB.with_query t.browser value; search = None; scroll = 0 })
-      | _ ->
-          stay
-            (match input_text value input with
-            | None -> t
-            | Some value -> { t with search = Some value }))
+               { t with browser = RB.with_query t.browser query; search = None; scroll = 0 })
+      | `Key (key, []) -> (
+          match Line_edit.at_end value key with
+          | Some value -> stay { t with search = Some value }
+          | None -> stay t)
+      | _ -> stay t)
   | None -> (
       let key = Ui_input.key_ignoring_case input in
       match key with
@@ -127,15 +124,11 @@ let handle (env : Screen.env) (geometry : Screen.geometry) t input =
       | Some ((`Tab | `ASCII 'w'), []) | Some (`Tab, [ `Shift ]) ->
           stay { t with pane = (if t.pane = List then Detail else List); scroll = 0 }
       | Some ((`Enter | `ASCII 'i'), []) -> stay { t with pane = Detail; scroll = 0 }
-      | Some (((`ASCII ('j' | 'k') | `Arrow (`Up | `Down)) as key), []) ->
-          let delta = match key with `ASCII 'k' | `Arrow `Up -> -1 | _ -> 1 in
-          if t.pane = Detail then stay { t with scroll = max 0 (t.scroll + delta) }
-          else stay { (move delta) with scroll = 0 }
-      | Some ((`Page _ as key), []) | Some ((`ASCII ('u' | 'd') as key), [ `Ctrl ]) ->
-          let delta = match key with `Page `Up | `ASCII 'u' -> -1 | _ -> 1 in
-          let step = delta * max 1 (snd geometry.screen - 8) in
-          if t.pane = List then stay { (move step) with scroll = 0 }
-          else stay { t with scroll = max 0 (t.scroll + step) }
+      | Some (((`ASCII ('j' | 'k') | `Arrow (`Up | `Down) | `Page _) as key), [])
+      | Some ((`ASCII ('u' | 'd') as key), [ `Ctrl ]) ->
+          let delta = Ui_input.motion_delta ~page:(max 1 (snd geometry.screen - 8)) key in
+          if t.pane = List then stay { (move delta) with scroll = 0 }
+          else stay { t with scroll = max 0 (t.scroll + delta) }
       | Some (`Home, []) -> stay { (move (-max_int)) with scroll = 0 }
       | Some (`End, []) -> stay { (move max_int) with scroll = max_int / 4 }
       | _ -> (t, Screen.Ignored))
