@@ -11,6 +11,13 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/protocol (2026-12-06)
+
+- Read `screen.ml` and `screen.mli`: types the Shell and the screens share, and three small
+  functions; every constructor and field is used outside the layer. Nothing changed, so
+  nothing to compare or time.
+- CI for `4fd218c` passed.
+
 ## Finish tui/book (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
