@@ -2,7 +2,6 @@
    quantities; admission, display names and accounting roles are all saved in the
    book. *)
 module B = Bakhlo_household.Book
-module A = Draft
 module O = Ui_render
 module Roles = Locus_roles
 module Form = Ui_form
@@ -85,27 +84,23 @@ let suspense_refusal = function
         "suspense is the unresolved holding Locus: it is admitted by Record's \"enable unresolved \
          recording\" (Ctrl-U), never with a role here."
 
-let refusal_for ~route (env : Screen.env) locus =
+let refusal route (env : Screen.env) locus =
   match B.role_refusal env.book locus with
   | Some "suspense-no-role" -> Some (suspense_refusal route)
   | Some _ -> Some (tr "This Locus already has an accounting role; roles are never replaced.")
   | None -> None
 
-let role_refusal (env : Screen.env) locus = refusal_for ~route:Role_assignment env locus
-let admission_refusal (env : Screen.env) token = refusal_for ~route:Admission env token
-
 let move (env : Screen.env) t delta =
   let count = List.length (admitted_loci env.book) in
-  if count = 0 then t else { t with selected = max 0 (min (count - 1) (t.selected + delta)) }
+  if count = 0 then t else { t with selected = Panel.clamp_index ~count (t.selected + delta) }
 
-let role_option_strings = [ "(Choose a role)"; "Asset"; "Liability"; "Equity"; "Income"; "Expense" ]
+(* The Accounting Role choices: a prompt, then each role in this order. *)
+let roles = [ Roles.Asset; Liability; Equity; Income; Expense ]
+let role_options = "(Choose a role)" :: List.map Roles.role_label roles
 
-let role_of_index = function
-  | 1 -> Some Roles.Asset
-  | 2 -> Some Roles.Liability
-  | 3 -> Some Roles.Equity
-  | 4 -> Some Roles.Income
-  | 5 -> Some Roles.Expense
+let chosen_role form =
+  match Form.get_choice form "role" with
+  | Some i when i >= 1 -> List.nth_opt roles (i - 1)
   | _ -> None
 
 let admit_form ~count =
@@ -120,8 +115,7 @@ let admit_form ~count =
       [
         Form.text_field ~id:"token" ~label:"Stable token" ~placeholder:"e.g. cash, wallet, grocery"
           ();
-        Form.choice_field ~id:"role" ~label:"Accounting Role" ~options:role_option_strings
-          ~selected:0 ();
+        Form.choice_field ~id:"role" ~label:"Accounting Role" ~options:role_options ~selected:0 ();
         Form.action_buttons ~confirm:"Admit Locus" ~cancel:"Cancel" ();
       ]
     ()
@@ -137,8 +131,7 @@ let role_form ~locus =
       ]
     ~fields:
       [
-        Form.choice_field ~id:"role" ~label:"Accounting Role" ~options:role_option_strings
-          ~selected:0 ();
+        Form.choice_field ~id:"role" ~label:"Accounting Role" ~options:role_options ~selected:0 ();
         Form.action_buttons ~confirm:"Save Role" ~cancel:"Cancel" ();
       ]
     ()
@@ -183,10 +176,7 @@ let submit (env : Screen.env) (geometry : Screen.geometry) t submitted =
       else
         (* The Locus and its role are saved together; refuse up front what the role
            would be refused for. *)
-        match
-          ( admission_refusal env token,
-            role_of_index (Option.value ~default:0 (Form.get_choice submitted "role")) )
-        with
+        match (refusal Admission env token, chosen_role submitted) with
         | Some why, _ -> keep (fun f -> Admit f) why
         | None, None -> keep (fun f -> Admit f) (tr "Choose an accounting role.")
         | None, Some role ->
@@ -194,8 +184,8 @@ let submit (env : Screen.env) (geometry : Screen.geometry) t submitted =
       )
   | Some (Role _) -> (
       let locus = Form.payload submitted in
-      let role = role_of_index (Option.value ~default:0 (Form.get_choice submitted "role")) in
-      match (role_refusal env locus, role) with
+      let role = chosen_role submitted in
+      match (refusal Role_assignment env locus, role) with
       | Some why, _ -> keep (fun f -> Role f) why
       | None, None -> keep (fun f -> Role f) (tr "Choose an accounting role.")
       | None, Some _ -> ({ t with editor = Some (Role submitted) }, save_role env locus role))
@@ -288,7 +278,7 @@ let handle (env : Screen.env) (geometry : Screen.geometry) t input =
           match selected_locus env t with
           | None -> (t, Screen.Message (tr "No locus selected."))
           | Some locus -> (
-              match role_refusal env locus with
+              match refusal Role_assignment env locus with
               | Some why -> (t, Screen.Message why)
               | None -> stay { t with editor = Some (Role (role_form ~locus)) }))
       | Some (`ASCII ('l' | 'e'), []) -> (
@@ -309,15 +299,13 @@ let handle (env : Screen.env) (geometry : Screen.geometry) t input =
           stay { t with pane = (if detail then List_pane else Detail_pane); scroll = 0 }
       | Some ((`Enter | `ASCII 'i'), []) -> stay { t with pane = Detail_pane; scroll = 0 }
       | Some (((`ASCII ('j' | 'k') | `Arrow (`Up | `Down)) as k), []) ->
-          let delta = match k with `ASCII 'k' | `Arrow `Up -> -1 | _ -> 1 in
+          let delta = Ui_input.motion_delta ~page k in
           if detail then stay { t with scroll = max 0 (t.scroll + delta) }
           else stay (move env t delta)
-      | Some (`Page `Up, []) | Some (`ASCII 'u', [ `Ctrl ]) ->
-          if detail then stay { t with scroll = max 0 (t.scroll - page) }
-          else stay (move env t (-page))
-      | Some (`Page `Down, []) | Some (`ASCII 'd', [ `Ctrl ]) ->
-          if detail then stay { t with scroll = max 0 (t.scroll + page) }
-          else stay (move env t page)
+      | Some ((`Page _ as k), []) | Some ((`ASCII ('u' | 'd') as k), [ `Ctrl ]) ->
+          let delta = Ui_input.motion_delta ~page k in
+          if detail then stay { t with scroll = max 0 (t.scroll + delta) }
+          else stay (move env t delta)
       | Some (`Home, []) ->
           if detail then stay { t with scroll = 0 } else stay { t with selected = 0 }
       | Some (`End, []) ->
@@ -329,10 +317,9 @@ let saved _env _geometry result t =
   match (t.editor, result) with
   | Some (Role form), Ok () ->
       let locus = Form.payload form in
-      let role = role_of_index (Option.value ~default:0 (Form.get_choice form "role")) in
-      let role_str = match role with None -> "None" | Some r -> Roles.role_label r in
+      let role = match chosen_role form with Some r -> Roles.role_label r | None -> "None" in
       ( { t with editor = None },
-        Screen.Message (Printf.sprintf "Set accounting role for %s to %s." locus role_str) )
+        Screen.Message (Printf.sprintf "Set accounting role for %s to %s." locus role) )
   | Some (Role form), Error why ->
       ({ t with editor = Some (Role (Form.set_notice form why)) }, Screen.Stay)
   | _, Ok () -> (t, Screen.Stay)
@@ -358,7 +345,7 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
   in
   (* Columns fit the list pane; when the label would be squeezed out the role
      column yields first, since the detail pane names the role. *)
-  let left_width = if width >= 80 then max 36 (min 58 (width * 52 / 100)) else width in
+  let left_width, right_width = Panel.split_widths width in
   let room = left_width - 6 in
   let widest f = List.fold_left (fun w locus -> max w (width_of (f locus))) 0 loci in
   let token_w = min 18 (widest Fun.id) and role_w = widest role_tag in
@@ -376,11 +363,14 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
     if loci = [] then [ tr "No admitted loci in this book." ] else List.map locus_line loci
   in
   let balances_of locus =
-    List.map
-      (fun (m, _) ->
-        Printf.sprintf "  %s: %s" (String.uppercase_ascii m)
-          (Book_detail.quantity ~book ~measure:m locus))
-      (B.measures book)
+    match B.measures book with
+    | [] -> [ "  (no measures)" ]
+    | measures ->
+        List.map
+          (fun (m, _) ->
+            Printf.sprintf "  %s: %s" (String.uppercase_ascii m)
+              (Book_detail.quantity ~book ~measure:m locus))
+          measures
   in
   let suspense_detail =
     [
@@ -389,7 +379,7 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
       "";
       "Current Balances:";
     ]
-    @ (match balances_of suspense_locus with [] -> [ "  (no measures)" ] | balances -> balances)
+    @ balances_of suspense_locus
     @ [
         "";
         "This Locus holds Effects whose real account is not yet known. It is not an";
@@ -413,7 +403,6 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
         let role_str =
           match role_opt with None -> "None / Unassigned" | Some r -> Roles.role_label r
         in
-        let balances = balances_of locus in
         [
           "Locus Token:      " ^ locus;
           ("Display Label:    " ^ if label <> "" then label else "(same as token)");
@@ -421,7 +410,7 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
           "";
           "Current Balances:";
         ]
-        @ (if balances = [] then [ "  (no measures)" ] else balances)
+        @ balances_of locus
         @ [
             "";
             "Role Impact:";
@@ -438,7 +427,6 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
             "  r : Assign role (Locus without one)";
           ]
   in
-  let right_width = if width >= 80 then width - max 36 (min 58 (width * 52 / 100)) - 1 else width in
   let is_detail = t.pane = Detail_pane in
   Panel.split ~width_of ~width ~height ~left_focused:(not is_detail)
     ~left_title:

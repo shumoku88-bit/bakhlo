@@ -11,6 +11,21 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/loci (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old and new Manage Loci screens were driven side by side: 20,000 runs per seed over
+  four books (approved Loci with labels, help and suspense; a short list; Loci without
+  Measures; an empty book) with random roles, 40 steps each of random keys, form text, role
+  choices (0 to 6), publish and save outcomes and terminal sizes, comparing state,
+  request, drawn rows, footer, overlay and caret after every step (without sharing). Three
+  seeds, 2,400,000 steps, 7,395 publications, 7,087 role saves, 48,733 steps in label
+  review, 0 differences. The role choices in another order gave 74,227 differences in
+  800,000; other words for "no measures" gave 144,123 (the first driver had no book with
+  Loci but no Measures and missed it, so that book was added).
+- Not timed: the same calls in the same order.
+- CI for `f10fd52` passed.
+
 ## Settlements list cut by display width (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
