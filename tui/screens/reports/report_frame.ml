@@ -27,16 +27,7 @@ let scroll_move input =
   else if input = key `End || input = key (`ASCII 'G') then Some Bottom
   else None
 
-let apply ~count ~capacity t = function
-  | Line delta -> { scroll = max 0 (min (last ~count ~capacity) (t.scroll + delta)) }
-  | Page delta -> { scroll = max 0 (min (last ~count ~capacity) (t.scroll + (delta * capacity))) }
-  | Top -> { scroll = 0 }
-  | Bottom -> { scroll = last ~count ~capacity }
-
-(* Consumes only the shared scroll keys. *)
-let handle ~count ~capacity t input = Option.map (apply ~count ~capacity t) (scroll_move input)
-
-(* The same keys for a screen that keeps its own scroll position. *)
+(* The step for one move; a position left past the end by a resize moves from the end. *)
 let scrolled ~count ~capacity position move =
   let last = last ~count ~capacity in
   match move with
@@ -44,6 +35,10 @@ let scrolled ~count ~capacity position move =
   | Page pages -> Ui_panel.move ~last ~position (pages * max 1 capacity)
   | Top -> 0
   | Bottom -> last
+
+(* Consumes only the shared scroll keys. *)
+let handle ~count ~capacity t input =
+  Option.map (fun move -> { scroll = scrolled ~count ~capacity t.scroll move }) (scroll_move input)
 
 let position ~count ~capacity t =
   let capacity = max 0 capacity in

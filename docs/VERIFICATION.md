@@ -11,6 +11,16 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## One scroll step in Report_frame (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- moko chose one step (`scrolled`) for every report. The old and new `Report_frame.handle`
+  were asked 3,000,000 random keys, counts (0 to 79), heights (0 to 35) and positions (0 to
+  119): 2,488,273 same, 503,167 different from a position past the end (now a step from the
+  end), 8,560 different paging at height 0 (now one line), 0 other differences.
+- Two new checks in `report_frame_checks` pin both cases; the old frame fails the first.
+- CI for `a06abce` passed.
+
 ## Report help and scroll said once (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

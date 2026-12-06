@@ -82,6 +82,17 @@ let self_check () =
   require
     (not (Frame.handle ~count:200 ~capacity frame (`Key (`ASCII 'x', [])) = Some frame))
     "frame-ignores-unrelated-keys";
+  (* A taller terminal leaves the position past the end; k steps up from the end. *)
+  let taller = { Frame.scroll = 200 - capacity } in
+  let last = 200 - (capacity + 5) in
+  require
+    (Frame.handle ~count:200 ~capacity:(capacity + 5) taller (`Key (`ASCII 'k', []))
+    = Some { Frame.scroll = last - 1 })
+    "frame-k-after-resize-steps-from-the-end";
+  require
+    (Frame.handle ~count:200 ~capacity:0 Frame.create (`Key (`Page `Down, []))
+    = Some { Frame.scroll = 1 })
+    "frame-page-at-height-zero-steps-one";
 
   (* 2. Income & Expense: only Measures with activity, shared money format. *)
   let ie = IE.create () in
