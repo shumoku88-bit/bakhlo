@@ -24,9 +24,7 @@ let update ~book ~measure ~pace t (input : Ui_input.input) =
   in
   match input with
   | `Key ((`Escape | `ASCII ('q' | 'Q')), []) -> Back
-  | `Key (`Backspace, []) ->
-      let n = String.length t.amount in
-      Stay { amount = (if n = 0 then "" else String.sub t.amount 0 (n - 1)); notice = "" }
+  | `Key (`Backspace, []) -> Stay { amount = Line_edit.backspace t.amount; notice = "" }
   | `Key (`ASCII c, []) ->
       let sign = (c = '+' || c = '-') && t.amount = "" in
       if
@@ -93,10 +91,7 @@ let footer =
   ]
 
 (* LOAM fitWithFooter: the body above, the footer pinned to the bottom rows. *)
-let fit ~height body =
-  let room = max 0 (height - List.length footer) in
-  let body = List.filteri (fun i _ -> i < room) body in
-  body @ List.init (room - List.length body) (fun _ -> (O.Plain, "")) @ footer
+let fit ~height body = O.fill (max 0 (height - List.length footer)) body @ footer
 
 let frame ~width_of ~screen ~body:((body_w, body_h) as region) ~book ~measure ~pace t =
   if body_w >= 62 && body_h >= 20 then
@@ -106,8 +101,7 @@ let frame ~width_of ~screen ~body:((body_w, body_h) as region) ~book ~measure ~p
     |> fit ~height:16
     |> List.map (fun (style, text) ->
         (* The frame adds one border cell before the caret column. *)
-        ( (match style with O.Input col -> O.Input (col + 1) | s -> s),
-          O.clip_text ~width_of width text ))
+        (O.shift_caret 1 style, O.clip_text ~width_of width text))
     |> Panel.frame_rows ~inset:0 ~width_of ~width:pane_w ~height:18 ~focused:true
          ~title:"Daily Pace / What if"
     |> Ui_overlay.centered ~width_of ~screen ~body:region ~pane_width:pane_w ~caret:`Bounded

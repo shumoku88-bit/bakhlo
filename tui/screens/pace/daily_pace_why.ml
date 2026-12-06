@@ -2,7 +2,6 @@
    its pool balances and per-occurrence deductions; this only labels them. *)
 module B = Bakhlo_household.Book
 module O = Ui_render
-module A = Draft
 module Panel = Ui_panel
 
 let support_text book (coordinate : B.coordinate) =
@@ -18,14 +17,16 @@ let lines ~width_of ~width ~book (p : B.daily_pace) =
   let pool = List.stable_sort (fun (_, a) (_, b) -> Z.compare b a) p.pool_balances in
   let pool_loci = List.map (fun (c, _) -> locus c) p.pool_balances in
   let plans = B.plans book in
+  (* Each protected occurrence with its plan (when the book still has it) and its day. *)
   let deductions =
     List.map
-      (fun (id, quanta) -> (id, quanta, List.find_opt (fun (plan : B.plan) -> plan.id = id) plans))
+      (fun (id, quanta) ->
+        let plan = List.find_opt (fun (plan : B.plan) -> plan.id = id) plans in
+        (id, quanta, plan, match plan with Some plan -> plan.day | None -> ""))
       p.plan_deductions
-    |> List.stable_sort (fun (_, _, a) (_, _, b) ->
-        let day = function Some (plan : B.plan) -> plan.day | None -> "" in
-        compare (day a) (day b))
+    |> List.stable_sort (fun (_, _, _, a) (_, _, _, b) -> String.compare a b)
   in
+
   (* What a protected occurrence pays into: its receiving Loci outside the pool. *)
   let payee id = function
     | None -> id
@@ -42,8 +43,7 @@ let lines ~width_of ~width ~book (p : B.daily_pace) =
   (* Still open after its date: protected until completed or retired. *)
   let deduction_rows =
     List.map
-      (fun (id, q, plan) ->
-        let day = match plan with Some (plan : B.plan) -> plan.day | None -> "" in
+      (fun (id, q, plan, day) ->
         ( Day_text.month_day day ^ "  " ^ payee id plan,
           fmt q,
           if day <> "" && day < p.observed_at then "overdue, still open" else "" ))
@@ -70,7 +70,7 @@ let lines ~width_of ~width ~book (p : B.daily_pace) =
         ^ O.pad_left ~width_of amount_width amount
         ^ if note = "" then "" else "   " ^ note) )
   in
-  let blank = (O.Plain, "") in
+  let blank = (O.Plain, "") and term (name, amount, note) = row "   " name amount note in
   [
     ( O.Plain,
       O.clip_text ~width_of width
@@ -82,15 +82,14 @@ let lines ~width_of ~width ~book (p : B.daily_pace) =
          (" = " ^ fmt free ^ " free ÷ " ^ string_of_int p.remaining_days ^ " days left (cycle ends "
         ^ p.end_exclusive ^ ", exclusive)"))
   @ [ blank; row " " "Pool" (fmt p.eligible_pool) (string_of_int (List.length pool) ^ " balances") ]
-  @ List.map (fun (name, amount, note) -> row "   " name amount note) pool_rows
+  @ List.map term pool_rows
   @ [
       blank;
       row " " "Protected Scheduled"
         ("-" ^ fmt p.automatic_deductions)
         (string_of_int (List.length deductions) ^ " before cycle end");
     ]
-  @ (if deduction_rows = [] then [ (O.Chrome, "   (none)") ]
-     else List.map (fun (name, amount, note) -> row "   " name amount note) deduction_rows)
+  @ (if deduction_rows = [] then [ (O.Chrome, "   (none)") ] else List.map term deduction_rows)
   @ [ blank; row " " "Free through cycle end" (fmt free) "" ]
 
 (* Today's terms, or why they are unavailable; never a zero in their place. *)
@@ -134,8 +133,7 @@ let frame ~width_of ~screen ~body:((body_w, body_h) as region) ~book ~pace t =
   let width, visible = geometry region in
   let all = explanation_rows ~width_of ~width ~book pace in
   let start = max 0 (min t.scroll (List.length all - visible)) in
-  let shown = List.filteri (fun i _ -> i >= start && i < start + visible) all in
-  let shown = shown @ List.init (max 0 (visible - List.length shown)) (fun _ -> (O.Plain, "")) in
+  let shown = O.fill visible (Panel.shown ~start ~capacity:visible all) in
   if floating region then
     let pane_w = min 90 (body_w - 4) in
     Panel.frame_rows ~inset:0 ~width_of ~width:pane_w ~height:(body_h - 2) ~focused:true

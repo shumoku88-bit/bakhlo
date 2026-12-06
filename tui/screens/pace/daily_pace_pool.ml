@@ -3,7 +3,6 @@
    visible, and balances dropped from an earlier pool are named in review. *)
 module B = Bakhlo_household.Book
 module O = Ui_render
-module A = Draft
 
 type t = {
   measure : string;
@@ -68,44 +67,38 @@ let rows ~width_of ~width ~height t =
       muted "Only observed exact balances can be selected.";
     ]
   in
-  let rows =
-    if t.reviewing then
-      head
-      @ [
-          line "Review: these balances fund ordinary spending.";
-          line ("Selected: " ^ string_of_int (List.length t.chosen));
-          muted "Display settings never change balances or history.";
-        ]
-      @ List.map (fun l -> line ("  " ^ coordinate_text t l)) t.chosen
-      @ (if t.dropped = [] then []
-         else [ muted ("Dropped (not exact-current): " ^ String.concat ", " t.dropped) ])
-      @ [ line ~style:O.Active "Enter: save pool   Esc/e: edit" ]
-      @ notice
-    else
-      let available = max 1 (height - 6) in
-      let offset = if t.cursor < available then 0 else t.cursor + 1 - available in
-      head
-      @ (if t.candidates = [] then [ muted "No exact balances. Observe amounts first." ] else [])
-      @ List.filteri
-          (fun i _ -> i < available)
-          (List.filteri
-             (fun i _ -> i >= offset)
-             (List.mapi
-                (fun i l ->
-                  let cursor = if i = t.cursor then "> " else "  " in
-                  let mark = if List.mem l t.chosen then "[x] " else "[ ] " in
-                  line
-                    ~style:(if i = t.cursor then O.Active else O.Plain)
-                    (cursor ^ mark ^ coordinate_text t l))
-                t.candidates))
-      @ [
-          muted ("Chosen: " ^ string_of_int (List.length t.chosen));
-          muted "j/k select  Space toggle  Enter review";
-          muted "Esc cancel; no write until confirmed.";
-        ]
-      @ notice
-  in
-  rows
+  if t.reviewing then
+    head
+    @ [
+        line "Review: these balances fund ordinary spending.";
+        line ("Selected: " ^ string_of_int (List.length t.chosen));
+        muted "Display settings never change balances or history.";
+      ]
+    @ List.map (fun l -> line ("  " ^ coordinate_text t l)) t.chosen
+    @ (if t.dropped = [] then []
+       else [ muted ("Dropped (not exact-current): " ^ String.concat ", " t.dropped) ])
+    @ [ line ~style:O.Active "Enter: save pool   Esc/e: edit" ]
+    @ notice
+  else
+    let available = max 1 (height - 6) in
+    let offset = if t.cursor < available then 0 else t.cursor + 1 - available in
+    head
+    @ (if t.candidates = [] then [ muted "No exact balances. Observe amounts first." ] else [])
+    @ Ui_panel.shown ~start:offset ~capacity:available
+        (List.mapi
+           (fun i l ->
+             let cursor = if i = t.cursor then "> " else "  " in
+             let mark = if List.mem l t.chosen then "[x] " else "[ ] " in
+             line
+               ~style:(if i = t.cursor then O.Active else O.Plain)
+               (cursor ^ mark ^ coordinate_text t l))
+           t.candidates)
+    @ [
+        muted ("Chosen: " ^ string_of_int (List.length t.chosen));
+        muted "j/k select  Space toggle  Enter review";
+        muted "Esc cancel; no write until confirmed.";
+      ]
+    @ notice
 
 type step =
   | Stay of t
@@ -119,7 +112,8 @@ let update ~width_of ~width ~height t (input : Ui_input.input) =
     | Some (`Escape | `ASCII ('q' | 'Q')) -> Cancel { t with notice = "" }
     | Some (`Arrow `Up | `ASCII 'k') -> Stay { t with cursor = max 0 (t.cursor - 1) }
     | Some (`Arrow `Down | `ASCII 'j') ->
-        Stay { t with cursor = max 0 (min (List.length t.candidates - 1) (t.cursor + 1)) }
+        Stay
+          { t with cursor = Ui_panel.clamp_index ~count:(List.length t.candidates) (t.cursor + 1) }
     | Some (`ASCII ' ') -> (
         match List.nth_opt t.candidates t.cursor with
         | None -> Stay t

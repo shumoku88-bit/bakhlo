@@ -11,6 +11,30 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/pace (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old Daily Pace screen (with its old trend, target, what-if, why and pool) and the
+  new one were driven side by side: 1,500 runs per seed over random books (entries
+  around the cycle, open plans, zero-origin support for most Loci), daily-pace.tsv and
+  boundary-presets.tsv missing, unreadable, malformed, foreign or valid, four todays, the
+  Measure switched, 60 steps each of random keys (every overlay, period, day, scroll,
+  picker and form), pool and cycle editors opened from Commands, form fields set,
+  scripted cycle-boundary saves and targets just above the current pace, saves that
+  succeed (and change the captured file) or fail, comparing state, request, rows,
+  footer, title, overlay, caret and every query of the interface after every step
+  (without sharing). Three seeds, 270,000 steps, 3,033 saves (1,949 of cycle
+  boundaries), 167,380 steps in an overlay, 99,881 with a pace, 0 differences.
+- Planted bugs, 24,000 steps each: the Available note dropped 3,067 differences; the
+  captured bytes one byte early 164; the what-if body one row short 1,026; the target
+  following the first unreachable horizon 92; O.fill keeping one row too many 653; the
+  protected occurrences in reverse order 91. At first the drive caught neither the
+  captured bytes nor the target (0 differences: it made no cycle-boundary save and no
+  partly reachable target), so the scripted steps were added and every seed rerun.
+- On 109,500 entries, best of 5: the rows 55–60 and 55 ms; a day move under 1 ms
+  before and after; j in the detail 107–113 and 53–56 ms (the samples are now made once).
+- CI for `1779535` passed.
+
 ## Actual keeps its Locus across a publication (2026-12-06)
 
 - moko asked for the fix of the issue noted under "Finish tui/screens/actual".

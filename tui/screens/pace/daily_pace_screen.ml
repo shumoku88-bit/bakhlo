@@ -3,7 +3,6 @@
    form's payload; saving goes through the Shell with those captured bytes. *)
 module B = Bakhlo_household.Book
 module Period = Bakhlo_household.Period
-module A = Draft
 module O = Ui_render
 module Form = Ui_form
 module Panel = Ui_panel
@@ -75,9 +74,16 @@ let trend t = t.trend
 let detail_focused t = t.pane = Detail_pane
 let detail_scroll t = t.scroll
 
-(* Configuration text *)
+(* Configuration text: a cycle form carries the bytes it opened on, so a save
+   replaces only what the household saw. *)
 
-let captured_text payload = String.sub payload 8 (String.length payload - 8)
+let capture = function None -> "missing" | Some text -> "present\n" ^ text
+
+let captured payload =
+  if payload = "missing" then Ok None
+  else if String.starts_with ~prefix:"present\n" payload then
+    Ok (Some (String.sub payload 8 (String.length payload - 8)))
+  else Error "Boundary preset configuration was unreadable."
 
 (* Queries: the answers are Pace's, the same as `bk pace`. *)
 
@@ -88,11 +94,12 @@ let current_pace (env : Screen.env) =
   Pace.today ~book:env.book ~measure:env.measure ~today:env.today ~config:env.config
 
 let samples (env : Screen.env) t =
-  Result.bind (resolve_pool env) (fun pool_coords ->
-      let pool_loci = List.map (fun (c : B.coordinate) -> c.locus) pool_coords in
-      Result.bind (env.config boundary_file) (fun boundary_text ->
-          Trend.compute_samples ~book:env.book ~measure:env.measure ~pool:pool_loci
-            ~boundary_presets_text:boundary_text ~today:env.today ~preset:t.trend.preset))
+  let ( let* ) = Result.bind in
+  let* pool = resolve_pool env in
+  let* boundary_presets_text = env.config boundary_file in
+  Trend.compute_samples ~book:env.book ~measure:env.measure
+    ~pool:(List.map (fun (c : B.coordinate) -> c.locus) pool)
+    ~boundary_presets_text ~today:env.today ~preset:t.trend.preset
 
 let detail_lines (env : Screen.env) =
   let today = env.today and measure = env.measure in
@@ -170,22 +177,20 @@ let panel_geometry (geometry : Screen.geometry) =
   let wide = width >= 79 && height >= 15 in
   let lower_height = if height >= 15 then max 7 (height / 2) else 0 in
   let detail_width = if wide then min 60 (max 30 (width * 40 / 100)) else width in
-  (wide, lower_height, detail_width)
+  (wide, lower_height, detail_width, height)
 
 let detail_viewport env (geometry : Screen.geometry) t =
-  let wide, lower_height, detail_width = panel_geometry geometry in
-  let _, body_height = geometry.content in
-  let context_rows = if body_height >= 5 then 2 else if body_height >= 4 then 1 else 0 in
-  let panel_height = max 0 (body_height - context_rows) in
+  let wide, lower_height, detail_width, panel_height = panel_geometry geometry in
+  let samples = samples env t in
   let width, height =
-    match samples env t with
+    match samples with
     | Ok _ when wide -> (detail_width, lower_height)
     | Ok _ when lower_height >= 12 -> (detail_width, 6)
     | Ok _ | Error _ -> (fst geometry.content, panel_height)
   in
   let width_of = geometry.width_of in
   let rows =
-    match samples env t with
+    match samples with
     | Ok (_, _, samples) -> sample_detail ~width_of ~width env t samples
     | Error _ ->
         List.concat_map (O.wrap_text ~width_of (max 1 (width - 2))) (detail_lines env)
@@ -201,6 +206,8 @@ let decode_boundary_presets text =
   Result.map_error
     (fun _ -> "Boundary preset config malformed. Refusing implicit replacement.")
     (Period.parse text)
+
+let presets_of = function None -> Ok [] | Some text -> decode_boundary_presets text
 
 (* The current cycle of [presets] as (preset name, start, end-exclusive). *)
 let current_window_for presets today =
@@ -223,8 +230,7 @@ let cycle_form (env : Screen.env) =
             | Error _ -> (
                 match presets with [ (n, ds) ] -> (n, String.concat ", " ds) | _ -> ("pension", ""))
           in
-          let payload = match raw with None -> "missing" | Some text -> "present\n" ^ text in
-          Form.create ~id:"configure_cycle_boundaries" ~payload
+          Form.create ~id:"configure_cycle_boundaries" ~payload:(capture raw)
             ~title:"Daily Pace / Cycle boundaries"
             ~summary:
               [
@@ -239,7 +245,7 @@ let cycle_form (env : Screen.env) =
                 Form.action_buttons ~confirm:"Review" ~cancel:"Cancel" ();
               ]
             ())
-        (match raw with None -> Ok [] | Some text -> decode_boundary_presets text))
+        (presets_of raw))
 
 let cycle_review_form name dates =
   Form.create ~id:"review_cycle_boundaries" ~title:"Daily Pace / Review explicit cycle boundaries"
@@ -277,25 +283,25 @@ let open_cycle env t =
 
 let notice form message = Form.set_notice form message
 
-let move_selection (env : Screen.env) t delta =
-  let position =
-    Result.bind (env.config boundary_file) (fun boundary_presets_text ->
-        Trend.move_selection ~today:env.today ~preset:t.trend.preset ~boundary_presets_text
-          ~position:t.trend.selected_index delta)
-  in
-  match position with
-  | Ok selected_index ->
-      ({ t with trend = { t.trend with selected_index }; scroll = 0 }, Screen.Stay)
+(* A trend change over the configured boundaries, or why the range is unavailable. *)
+let trend_change (env : Screen.env) t change =
+  match Result.bind (env.config boundary_file) change with
+  | Ok trend -> ({ t with trend; scroll = 0 }, Screen.Stay)
   | Error why -> (t, Screen.Message ("Daily Pace range unavailable: " ^ why))
+
+let move_selection (env : Screen.env) t delta =
+  trend_change env t (fun boundary_presets_text ->
+      Result.map
+        (fun selected_index -> { t.trend with selected_index })
+        (Trend.move_selection ~today:env.today ~preset:t.trend.preset ~boundary_presets_text
+           ~position:t.trend.selected_index delta))
 
 let submit_cycle (env : Screen.env) t submitted =
   let stay form = ({ t with overlay = Cycle form }, Screen.Stay) in
-  let raw = Form.payload submitted in
   let previous =
-    if raw = "missing" then Ok []
-    else if String.starts_with ~prefix:"present\n" raw then
-      decode_boundary_presets (captured_text raw)
-    else Error "Boundary preset configuration was unreadable; reopen after repairing it."
+    match captured (Form.payload submitted) with
+    | Ok bytes -> presets_of bytes
+    | Error _ -> Error "Boundary preset configuration was unreadable; reopen after repairing it."
   in
   let name = String.trim (Option.value ~default:"" (Form.get_text submitted "name")) in
   let dates_str = String.trim (Option.value ~default:"" (Form.get_text submitted "dates")) in
@@ -339,24 +345,17 @@ let submit_cycle_review (env : Screen.env) (geometry : Screen.geometry) t (r : c
     ( review (notice submitted "Enlarge the terminal to review every cycle boundary before saving."),
       Screen.Stay )
   else
-    let payload = Form.payload r.editing in
-    let expected =
-      if payload = "missing" then Ok None
-      else if String.starts_with ~prefix:"present\n" payload then Ok (Some (captured_text payload))
-      else Error "Boundary preset configuration was unreadable."
-    in
     let content =
-      Result.bind expected (fun expected ->
-          Result.bind
-            (match expected with None -> Ok [] | Some raw -> decode_boundary_presets raw)
-            (fun presets ->
-              match Period.set_preset presets ~name:r.name ~dates:r.dates ~today:env.today with
-              | Error (Period.Other_preset _) ->
-                  Error
-                    "These dates do not cover the current cycle. Edit the current preset instead."
-              | Error why -> Error (Period.message ~today:env.today why)
-              | Ok next -> Ok (expected, Period.print next)))
+      let ( let* ) = Result.bind in
+      let* expected = captured (Form.payload r.editing) in
+      let* presets = presets_of expected in
+      match Period.set_preset presets ~name:r.name ~dates:r.dates ~today:env.today with
+      | Error (Period.Other_preset _) ->
+          Error "These dates do not cover the current cycle. Edit the current preset instead."
+      | Error why -> Error (Period.message ~today:env.today why)
+      | Ok next -> Ok (expected, Period.print next)
     in
+
     match content with
     | Error why ->
         ( review
@@ -384,7 +383,7 @@ let handle_form env geometry t form input =
 
 (* LOAM historyCapacityForBounds: the painted History data rows, at least one. *)
 let history_page (geometry : Screen.geometry) =
-  let wide, lower_height, _ = panel_geometry geometry in
+  let wide, lower_height, _, _ = panel_geometry geometry in
   let history_height =
     if (not wide) && lower_height >= 12 then lower_height - 6 else lower_height
   in
@@ -408,7 +407,7 @@ let handle_screen (env : Screen.env) geometry t input =
       match cycle_form env with
       | Ok form -> ({ t with overlay = Cycle form }, Screen.Stay)
       | Error why -> (t, Screen.Message ("Cycle setup unavailable: " ^ why)))
-  | Some (`ASCII ('1' .. '5' as c), []) -> (
+  | Some (`ASCII ('1' .. '5' as c), []) ->
       let preset =
         match c with
         | '1' -> Trend.Ten_days
@@ -417,12 +416,8 @@ let handle_screen (env : Screen.env) geometry t input =
         | '4' -> Trend.Cycle
         | _ -> Trend.Previous_cycle
       in
-      match
-        Result.bind (env.config boundary_file) (fun boundary_presets_text ->
-            Trend.change_preset ~today:env.today ~boundary_presets_text t.trend preset)
-      with
-      | Ok trend -> ({ t with trend; scroll = 0 }, Screen.Stay)
-      | Error why -> (t, Screen.Message ("Daily Pace range unavailable: " ^ why)))
+      trend_change env t (fun boundary_presets_text ->
+          Trend.change_preset ~today:env.today ~boundary_presets_text t.trend preset)
   | Some (`ASCII 'v', []) ->
       ( { t with trend = { t.trend with graph_style = Trend.next_graph_style t.trend.graph_style } },
         Screen.Stay )
@@ -591,7 +586,7 @@ let selected_day_panel ~width_of ~width ~height t rows =
       (if view.start > 0 then " ↑" else "")
       (if view.start + view.capacity < List.length rows then " ↓" else "")
   in
-  List.filteri (fun i _ -> i >= view.start && i < view.start + view.capacity) rows
+  Panel.shown ~start:view.start ~capacity:view.capacity rows
   |> panel ~width_of ~width ~height ~focused:is_detail
        ~title:("Selected day" ^ if is_detail then " [active]" else "")
        ~bottom
@@ -602,7 +597,7 @@ let trend_rows (env : Screen.env) (geometry : Screen.geometry) t ~height samples
   let is_detail = t.pane = Detail_pane in
   let count = List.length samples in
   let selected_idx = max 0 (min (count - 1) t.trend.selected_index) in
-  let wide, lower_height, detail_width = panel_geometry geometry in
+  let wide, lower_height, detail_width, _ = panel_geometry geometry in
   let detail_height = if wide then lower_height else if lower_height >= 12 then 6 else 0 in
   let history_width = if wide then width - detail_width - 1 else width in
   let history_height = if wide then lower_height else lower_height - detail_height in
@@ -726,9 +721,7 @@ let view env (geometry : Screen.geometry) t =
     | Pool picker ->
         let width, height = geometry.body in
         Pool.rows ~width_of:geometry.width_of ~width ~height picker
-        |> List.filteri (fun i _ -> i < height)
-        |> (fun rows ->
-        rows @ List.init (max 0 (height - List.length rows)) (fun _ -> (O.Plain, "")))
+        |> O.fill height
         |> List.map (fun (style, text) -> (style, O.pad ~width_of:geometry.width_of width text))
         |> Ui_overlay.centered ~width_of:geometry.width_of ~screen:geometry.screen
              ~body:geometry.body ~pane_width:width ~caret:`None

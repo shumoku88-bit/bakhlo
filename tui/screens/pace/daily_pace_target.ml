@@ -4,7 +4,6 @@
 module B = Bakhlo_household.Book
 module Day = Bakhlo_household.Day
 module O = Ui_render
-module A = Draft
 module Panel = Ui_panel
 module Trend = Daily_pace_trend
 
@@ -55,13 +54,9 @@ let horizons ~book pace t =
 
 let selected (plans : Pace.plan list) t =
   match t.horizon with
-  | Some index -> max 0 (min index (List.length plans - 1))
+  | Some index -> Panel.clamp_index ~count:(List.length plans) index
   | None ->
-      let rec first i = function
-        | [] -> 0
-        | plan :: rest -> if plan.Pace.reachable then i else first (i + 1) rest
-      in
-      first 0 plans
+      Option.value ~default:0 (List.find_index (fun (plan : Pace.plan) -> plan.reachable) plans)
 
 let update ~book ~pace t (input : Ui_input.input) =
   match input with
@@ -72,15 +67,13 @@ let update ~book ~pace t (input : Ui_input.input) =
       else
         let index = selected plans t in
         let moved =
-          if c = 'j' then min (index + 1) (List.length plans - 1) else max 0 (index - 1)
+          Panel.clamp_index ~count:(List.length plans) (if c = 'j' then index + 1 else index - 1)
         in
         Stay { t with horizon = Some moved; notice = "" }
   | `Key ((`Tab | `Enter | `Arrow `Down), []) -> Stay { t with field = next t.field; notice = "" }
   | `Key (`Tab, [ `Shift ]) | `Key (`Arrow `Up, []) ->
       Stay { t with field = previous t.field; notice = "" }
-  | `Key (`Backspace, []) ->
-      let text = value t in
-      Stay (set_value t (if text = "" then "" else String.sub text 0 (String.length text - 1)))
+  | `Key (`Backspace, []) -> Stay (set_value t (Line_edit.backspace (value t)))
   | `Key (`ASCII c, []) ->
       let accepted = (c >= '0' && c <= '9') || (t.field = Date && c = '-') in
       if accepted && String.length (value t) < limit t.field then
@@ -104,6 +97,10 @@ let update ~book ~pace t (input : Ui_input.input) =
   | _ -> Stay t
 
 (* Painting *)
+
+(* A text wrapped to the pane, every line in one style. *)
+let info ~width_of ~width style text =
+  List.map (fun line -> (style, line)) (O.wrap_text ~width_of (max 1 width) text)
 
 let short_date date = Day_text.month_day date ^ " " ^ Day_text.weekday date
 
@@ -186,9 +183,7 @@ let option_rows ~width_of ~width ~fmt ~measure (options : Pace.options) chosen =
              ^ if i = 0 then O.pad ~width_of w text else O.pad_left ~width_of w text)
            columns)
   in
-  let info style text =
-    List.map (fun line -> (style, line)) (O.wrap_text ~width_of (max 1 width) text)
-  in
+  let info = info ~width_of ~width in
   (if options.horizons = [] then []
    else
      info O.Plain
@@ -211,9 +206,7 @@ let option_rows ~width_of ~width ~fmt ~measure (options : Pace.options) chosen =
   | None -> info O.Chrome " Not reachable in this cycle, even spending nothing."
 
 let result_rows ~width_of ~width ~fmt (p : B.daily_pace) (plan : Pace.plan) =
-  let info style text =
-    List.map (fun line -> (style, line)) (O.wrap_text ~width_of (max 1 width) text)
-  in
+  let info = info ~width_of ~width in
   let m = p.measure in
   let through = Option.value ~default:plan.target_date (shift plan.target_date (-1)) in
   if plan.reachable then
@@ -238,9 +231,7 @@ let result_rows ~width_of ~width ~fmt (p : B.daily_pace) (plan : Pace.plan) =
         (" Available now: " ^ fmt (Z.sub p.available_through_end plan.purchase) ^ " " ^ m)
 
 let body_rows ~width_of ~width ~capacity ~book ~pace t =
-  let info style text =
-    List.map (fun line -> (style, line)) (O.wrap_text ~width_of (max 1 width) text)
-  in
+  let info = info ~width_of ~width in
   let measure = match pace with Ok (p : B.daily_pace) -> p.measure | Error _ -> "" in
   (* LOAM inputSpan: the value, a caret cell while active, `_` for an empty
      inactive field; the date hint follows the value itself. *)
@@ -334,11 +325,9 @@ let frame ~width_of ~screen ~body:((body_w, body_h) as body) ~book ~pace t =
       (O.Plain, " Daily Pace / Target plan")
       :: body_rows ~width_of ~width ~capacity:(body_h - 1) ~book ~pace t
     in
-    let rows = List.filteri (fun i _ -> i < body_h) rows in
-    let rows = rows @ List.init (max 0 (body_h - List.length rows)) (fun _ -> (O.Plain, "")) in
     List.map
       (fun (style, text) -> (style, O.pad ~width_of width (O.clip_text ~width_of width text)))
-      rows
+      (O.fill body_h rows)
     |> Ui_overlay.centered ~width_of ~screen ~body ~pane_width:width ~caret:`Bounded
   else
     let pane_w = min 96 (body_w - 4) and pane_h = body_h - 2 in
@@ -351,14 +340,12 @@ let frame ~width_of ~screen ~body:((body_w, body_h) as body) ~book ~pace t =
     in
     let capacity = max 0 (pane_h - 2 - List.length footer) in
     let rows = body_rows ~width_of ~width ~capacity ~book ~pace t in
-    let rows = List.filteri (fun i _ -> i < capacity) rows in
-    let rows = rows @ List.init (capacity - List.length rows) (fun _ -> (O.Plain, "")) @ footer in
+    let rows = O.fill capacity rows @ footer in
     let rows =
       List.map
         (fun (style, text) ->
           (* The frame adds one border cell before the caret column. *)
-          ( (match style with O.Input col -> O.Input (col + 1) | s -> s),
-            O.clip_text ~width_of width text ))
+          (O.shift_caret 1 style, O.clip_text ~width_of width text))
         rows
     in
     Panel.frame_rows ~inset:0 ~width_of ~width:pane_w ~height:pane_h ~focused:true

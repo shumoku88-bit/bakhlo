@@ -152,16 +152,10 @@ let compute_samples ~book ~measure ~pool ~boundary_presets_text ~today ~preset =
     in
     let* _ = query_pool_balance book coords in
     let* today_pace =
-      match
-        B.daily_pace book ~measure ~pool:coords ~observed_at:today ~end_exclusive:current_end
-      with
-      | Ok pace -> Ok pace
-      | Error why -> Error (Pace.format_pace_error why)
+      Result.map_error Pace.format_pace_error
+        (B.daily_pace book ~measure ~pool:coords ~observed_at:today ~end_exclusive:current_end)
     in
-    let activities = Hashtbl.create 64 in
-    List.iter
-      (fun (day, a) -> Hashtbl.replace activities day a)
-      (B.day_activities book ~measure ~pool:coords);
+    let activities = Hashtbl.of_seq (List.to_seq (B.day_activities book ~measure ~pool:coords)) in
     let activity_of day =
       Some (Option.value ~default:B.quiet_day (Hashtbl.find_opt activities day))
     in
@@ -170,17 +164,17 @@ let compute_samples ~book ~measure ~pool ~boundary_presets_text ~today ~preset =
        bounded-history support, and refuses otherwise. *)
     let days = dates_between start_day through_day in
     let ends = List.map (fun day -> (day, end_for day)) days in
-    let past = Hashtbl.create (List.length days) in
     let asked =
       List.filter_map
         (fun (day, stop) ->
           match stop with Ok stop when day <> today -> Some (day, stop) | _ -> None)
         ends
     in
-    List.iter2
-      (fun (day, _) answer -> Hashtbl.replace past day answer)
-      asked
-      (B.past_paces book ~measure ~pool:coords ~days:asked);
+    let past =
+      Hashtbl.of_seq
+        (List.to_seq
+           (List.combine (List.map fst asked) (B.past_paces book ~measure ~pool:coords ~days:asked)))
+    in
     let unavailable day stop why =
       {
         day;
@@ -253,15 +247,12 @@ let change_preset ~today ~boundary_presets_text state preset =
 (* Cursor within the actually rendered range: clamp the stored index to the
    real last row before stepping. Range failure stays an explicit error. *)
 let move_selection ~today ~preset ~boundary_presets_text ~position delta =
-  match resolve_range ~today ~preset ~boundary_presets_text with
-  | Error msg -> Error msg
-  | Ok (start_day, through_day) ->
+  Result.map
+    (fun (start_day, through_day) ->
       let last = max 0 (day_number through_day - day_number start_day) in
-      Ok (Panel.move ~last ~position delta)
+      Panel.move ~last ~position delta)
+    (resolve_range ~today ~preset ~boundary_presets_text)
 
-(* Braille 2x4 subcell plot with integer-only nice ticks.
-   Amounts use the book's Measure scale with 3-digit grouping, never raw
-   quanta; a value that cannot fit is omitted whole, never cut mid-number. *)
 (* Guarded adjacent-day decomposition: exact Z ediv time/free split; refuses
    across cycles, holes, shortened horizons and inconsistent evidence. *)
 let compare_change ~prev ~current =
@@ -418,14 +409,8 @@ let render_history ~width ~height ~width_of ~book ~today ~measure ~samples ~sele
     let count = List.length samples in
     let selected = Panel.move ~last:(count - 1) ~position:selected_index 0 in
     let start = if selected < capacity then 0 else selected + 1 - capacity in
-    let fit room text =
-      if width_of text <= room then text
-      else if room >= 11 then "see details"
-      else if room > 0 then "…"
-      else ""
-    in
     let cell style room text =
-      let fitted = fit room text in
+      let fitted = fit_value ~width:room ~width_of text in
       ((if fitted = text then style else O.Status), O.pad_left ~width_of room fitted)
     in
     let pace_cell room s =
@@ -485,7 +470,7 @@ let render_history ~width ~height ~width_of ~book ~today ~measure ~samples ~sele
             @ if current_width > 0 && s.day = today then [ (O.Chrome, "  current") ] else [] )
     in
     let rows =
-      List.filteri (fun i _ -> i >= start && i < start + capacity) samples
+      Panel.shown ~start ~capacity samples
       |> List.mapi (fun offset s ->
           let chosen = start + offset = selected in
           let selected_active = chosen && ((not detail_focused) || (partial && not table)) in
@@ -514,7 +499,10 @@ let render_history ~width ~height ~width_of ~book ~today ~measure ~samples ~sele
     in
     average :: (O.Chrome, O.pad ~width_of width heading) :: rows
 
-(* Summary plus braille plot and date axis; history rows live in
+(* Braille 2x4 subcell plot with integer-only nice ticks.
+   Amounts use the book's Measure scale with 3-digit grouping, never raw
+   quanta; a value that cannot fit is omitted whole, never cut mid-number.
+   Summary plus braille plot and date axis; history rows live in
    render_history. Tiny heights keep the selected date/pace summary, with
    the support count when it fits. *)
 let render_chart ~width ~height ~width_of ~book ~today ~measure ~samples ~selected_index
@@ -564,7 +552,7 @@ let render_chart ~width ~height ~width_of ~book ~today ~measure ~samples ~select
     (* LOAM trendPanel: two summary rows, then plot rows and a date axis only
        when the pane has at least six rows. *)
     let plot_h = if height >= 6 then height - 3 else 0 in
-    if plot_h = 0 then List.filteri (fun i _ -> i < height) head
+    if plot_h = 0 then List.take height head
     else
       let label q = Book_display.format_money book measure q in
       let values = List.map (fun s -> s.pace_quanta) samples in
@@ -663,28 +651,23 @@ let render_detail ~width ~width_of ~book ~measure ~samples ~selected_index ~toda
   let movement prev current =
     match compare_change ~prev ~current with
     | Ok b ->
-        plain
-          ("Time passage: "
-          ^ signed_money book measure b.time_passage_effect
-          ^ " " ^ measure ^ "/day")
-        @ plain
-            ("Free money effect: "
-            ^ signed_money book measure b.free_money_effect
-            ^ " " ^ measure ^ "/day")
-        @ plain
-            ("Pool balance delta: "
-            ^ signed_money book measure b.pool_balance_change
-            ^ " " ^ measure)
-        @ plain
-            ("Scheduled protection release: "
-            ^ signed_money book measure b.protection_release
-            ^ " " ^ measure)
-        @ plain
-            ("Free-through-end delta: "
-            ^ signed_money book measure b.free_through_end_change
-            ^ " " ^ measure)
+        let signed label q unit = plain (label ^ signed_money book measure q ^ " " ^ unit) in
+        signed "Time passage: " b.time_passage_effect (measure ^ "/day")
+        @ signed "Free money effect: " b.free_money_effect (measure ^ "/day")
+        @ signed "Pool balance delta: " b.pool_balance_change measure
+        @ signed "Scheduled protection release: " b.protection_release measure
+        @ signed "Free-through-end delta: " b.free_through_end_change measure
     | Error _ -> status "Day-to-day breakdown unavailable (not adjacent within one cycle)."
   in
+  (* The day's horizon and the terms of its pace. *)
+  let terms s ~available =
+    muted ("Cycle end (exclusive): " ^ s.end_exclusive)
+    @ muted ("Remaining days: " ^ string_of_int s.remaining_days)
+    @ plain ("Pool: " ^ amount s.pool_balance ^ " " ^ measure)
+    @ plain ("Scheduled deductions: " ^ amount s.deductions)
+    @ plain ("Available: " ^ amount s.available_through_end ^ available)
+  in
+
   let average =
     match average_spent_texts ~book ~measure samples with
     | full :: _ -> heading (full ^ " (floored)")
@@ -715,11 +698,7 @@ let render_detail ~width ~width_of ~book ~measure ~samples ~selected_index ~toda
                 ^
                 if s.day = today then "current admitted truth"
                 else "reconstructed from current knowledge, not as-known history")
-            @ muted ("Cycle end (exclusive): " ^ s.end_exclusive)
-            @ muted ("Remaining days: " ^ string_of_int s.remaining_days)
-            @ plain ("Pool: " ^ amount s.pool_balance ^ " " ^ measure)
-            @ plain ("Scheduled deductions: " ^ amount s.deductions)
-            @ plain ("Available: " ^ amount s.available_through_end)
+            @ terms s ~available:""
       in
       header @ average @ body @ disclosure
       @ match prev with Some p when known p && known s -> movement p s | _ -> [])
@@ -735,11 +714,7 @@ let render_detail ~width ~width_of ~book ~measure ~samples ~selected_index ~toda
       @ heading ("Pace: " ^ pace ^ if s.day = today then "  current" else "")
       @ muted (summary_change ~book ~measure ~samples ~selected:index)
       @ activity s
-      @ muted ("Cycle end (exclusive): " ^ s.end_exclusive)
-      @ muted ("Remaining days: " ^ string_of_int s.remaining_days)
-      @ plain ("Pool: " ^ amount s.pool_balance ^ " " ^ measure)
-      @ plain ("Scheduled deductions: " ^ amount s.deductions)
-      @ plain ("Available: " ^ amount s.available_through_end ^ " / remaining days")
+      @ terms s ~available:" / remaining days"
       @ muted ("From: " ^ first)
       @ muted ("Through: " ^ last)
       @ disclosure

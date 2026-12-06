@@ -121,6 +121,14 @@ let pad_left ~width_of width value =
   let text = clip_text ~width_of width value in
   String.make (max 0 (width - width_of text)) ' ' ^ text
 
+(* A style moved [cells] to the right: a caret follows its row. *)
+let shift_caret cells = function Input col -> Input (col + cells) | style -> style
+
+(* Exactly [height] rows: the first ones, then blank rows. *)
+let fill height rows =
+  let rows = List.filteri (fun i _ -> i < height) rows in
+  rows @ List.init (max 0 (height - List.length rows)) (fun _ -> (Plain, ""))
+
 (* A row of styled spans: the text of the row is the concatenation of its
    spans, and every cell keeps the style of the span it belongs to. *)
 let spans_text spans = List.map snd spans |> String.concat ""
