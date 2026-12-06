@@ -11,6 +11,21 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/settlements (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old and new Settlements screens were driven side by side: 20,000 sets of up to 12
+  commitments per seed (settled, retracted, undeclared Measure, long and Japanese
+  descriptions; one in 15 unreadable), 40 steps each of random keys, form contents and
+  Action choices, stopped writes, terminal sizes, and saves that succeed or fail, comparing
+  state, request, drawn rows, footer, overlay and caret after every step (without sharing).
+  Three seeds, 2,400,000 steps, 4,687 saves (seed 1: 547 settled, 285 reduced, 339
+  retracted, 49 added), 0 differences. Settle and Reduce swapped, and two spaces before the
+  Measure, each gave differences (counts not kept: the driver was deleted before the
+  rerun).
+- Not timed: the same calls in the same order.
+- CI for `29fc106` passed.
+
 ## Finish tui/screens/observe (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

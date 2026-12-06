@@ -48,12 +48,12 @@ let selected_row env t = List.nth_opt (rows env t) t.selected
 
 let move env t delta =
   let count = List.length (rows env t) in
-  if count = 0 then t else { t with selected = max 0 (min (count - 1) (t.selected + delta)) }
+  if count = 0 then t else { t with selected = Panel.clamp_index ~count (t.selected + delta) }
 
 let cycle_scope env t =
   let scope = match t.scope with Stl.Open_only -> Stl.All | Stl.All -> Stl.Open_only in
   let count = List.length (rows env { t with scope }) in
-  { t with scope; selected = (if count = 0 then 0 else min (count - 1) t.selected) }
+  { t with scope; selected = Panel.clamp_index ~count t.selected }
 
 let add_form (env : Screen.env) =
   let def_measure = match B.measures env.book with (m, _) :: _ -> m | [] -> "jpy" in
@@ -83,6 +83,9 @@ let declared (env : Screen.env) measure = List.mem_assoc measure (B.measures env
 let amount (env : Screen.env) measure q =
   if declared env measure then Book_display.format_money env.book measure q else Z.to_string q ^ "?"
 
+(* "1,200 jpy" *)
+let money env measure q = amount env measure q ^ " " ^ measure
+
 (* An amount as the Amount field reads it back: exact decimals, no grouping. *)
 let amount_input (env : Screen.env) measure q =
   if declared env measure then B.format env.book measure q else Z.to_string q
@@ -95,9 +98,8 @@ let action_form env (r : Stl.row) =
       [
         "Target: " ^ desc;
         Printf.sprintf "Direction: %s -> %s" r.debtor r.creditor;
-        Printf.sprintf "Committed: %s %s  Remaining: %s %s"
-          (amount env r.measure r.committed)
-          r.measure (amount env r.measure rem) r.measure;
+        Printf.sprintf "Committed: %s  Remaining: %s" (money env r.measure r.committed)
+          (money env r.measure rem);
       ]
     ~fields:
       [
@@ -110,20 +112,12 @@ let action_form env (r : Stl.row) =
       ]
     ()
 
+let not_confirmed why = "Settlements not confirmed: " ^ why ^ " Reload to inspect before retrying."
+let editing t form success = { t with editor = Some { form; success } }
+
 let commit (env : Screen.env) t submitted update success =
   let refused why =
-    ( {
-        t with
-        editor =
-          Some
-            {
-              form =
-                Form.set_notice submitted
-                  ("Settlements not confirmed: " ^ why ^ " Reload to inspect before retrying.");
-              success;
-            };
-      },
-      Screen.Stay )
+    (editing t (Form.set_notice submitted (not_confirmed why)) success, Screen.Stay)
   in
   if env.blocked then refused "Writes stopped. Reload to inspect."
   else
@@ -133,13 +127,10 @@ let commit (env : Screen.env) t submitted update success =
     with
     | Error why -> refused why
     | Ok (expected, next) ->
-        ( { t with editor = Some { form = submitted; success } },
-          Screen.Save_settlements { expected; next } )
+        (editing t submitted success, Screen.Save_settlements { expected; next })
 
 let submit (env : Screen.env) t submitted =
-  let stay notice =
-    ({ t with editor = Some { form = Form.set_notice submitted notice; success = "" } }, Screen.Stay)
-  in
+  let stay notice = (editing t (Form.set_notice submitted notice) "", Screen.Stay) in
   let text id = Option.value ~default:"" (Form.get_text submitted id) |> String.trim in
   match Form.id submitted with
   | "add_settlement" -> (
@@ -159,29 +150,27 @@ let submit (env : Screen.env) t submitted =
               "Commitment added and read back.")
   | "action_settlement" -> (
       let id = Form.payload submitted in
-      let kind_idx = Option.value ~default:0 (Form.get_choice submitted "action_kind") in
+      (* The Action choices, in order: Settle, Reduce, Retract. *)
+      let kind = Option.value ~default:0 (Form.get_choice submitted "action_kind") in
       match
         Result.bind env.settlements (fun s ->
             match Stl.find_row s id with Some r -> Ok r | None -> Error "Commitment not found.")
       with
       | Error why -> stay why
+      | Ok _ when kind = 2 ->
+          commit env t submitted
+            (fun s -> Stl.retract_row s ~id)
+            (Printf.sprintf "Retracted commitment %s." id)
       | Ok r -> (
-          if kind_idx = 2 then
-            commit env t submitted
-              (fun s -> Stl.retract_row s ~id)
-              (Printf.sprintf "Retracted commitment %s." id)
-          else
-            match B.parse_amount env.book ~measure:r.measure (text "amount") with
-            | Error why -> stay (Amount_refusal.say ~book:env.book ~measure:r.measure why)
-            | Ok quanta ->
-                let verb = if kind_idx = 0 then "Settled" else "Reduced" in
-                commit env t submitted
-                  (fun s ->
-                    let show = amount env r.measure in
-                    if kind_idx = 0 then Stl.settle_row s ~show ~id ~amount:quanta
-                    else Stl.reduce_row s ~show ~id ~amount:quanta)
-                  (Printf.sprintf "%s %s %s on %s." verb (amount env r.measure quanta) r.measure id)
-          ))
+          match B.parse_amount env.book ~measure:r.measure (text "amount") with
+          | Error why -> stay (Amount_refusal.say ~book:env.book ~measure:r.measure why)
+          | Ok quanta ->
+              let verb, change =
+                if kind = 0 then ("Settled", Stl.settle_row) else ("Reduced", Stl.reduce_row)
+              in
+              commit env t submitted
+                (fun s -> change s ~show:(amount env r.measure) ~id ~amount:quanta)
+                (Printf.sprintf "%s %s on %s." verb (money env r.measure quanta) id)))
   | _ -> (t, Screen.Stay)
 
 (* Legacy navigation is kept: Esc/q always returns Home, Enter/i only open the
@@ -213,24 +202,21 @@ let handle (env : Screen.env) (geometry : Screen.geometry) t input =
       @@
       match key with
       | Some ((`Escape | `ASCII 'q'), []) -> (t, Screen.Home)
-      | Some (`ASCII 'n', []) -> stay { t with editor = Some { form = add_form env; success = "" } }
+      | Some (`ASCII 'n', []) -> stay (editing t (add_form env) "")
       | Some (`ASCII 'a', []) -> (
           match selected_row env t with
           | None -> (t, Screen.Message (tr "No commitment selected."))
-          | Some r -> stay { t with editor = Some { form = action_form env r; success = "" } })
+          | Some r -> stay (editing t (action_form env r) ""))
       | Some (`ASCII 's', []) -> stay (cycle_scope env t)
       | Some ((`Tab | `ASCII 'w'), []) | Some (`Tab, [ `Shift ]) ->
           stay { t with pane = (if detail then List_pane else Detail_pane); scroll = 0 }
       | Some ((`Enter | `ASCII 'i'), []) -> stay { t with pane = Detail_pane; scroll = 0 }
       | Some (((`ASCII ('j' | 'k') | `Arrow (`Up | `Down)) as k), []) ->
-          let delta = match k with `ASCII 'k' | `Arrow `Up -> -1 | _ -> 1 in
+          let delta = Ui_input.motion_delta ~page k in
           if detail then stay { t with scroll = max 0 (t.scroll + delta) }
           else stay (move env t delta)
-      | Some (`Page `Up, []) | Some (`ASCII 'u', [ `Ctrl ]) ->
-          if detail then stay { t with scroll = max 0 (t.scroll - page) }
-          else stay { t with selected = 0 }
-      | Some (`Page `Down, []) | Some (`ASCII 'd', [ `Ctrl ]) ->
-          if detail then stay { t with scroll = max 0 (t.scroll + page) }
+      | Some ((`Page _ as k), []) | Some ((`ASCII ('u' | 'd') as k), [ `Ctrl ]) ->
+          if detail then stay { t with scroll = max 0 (t.scroll + Ui_input.motion_delta ~page k) }
           else stay { t with selected = 0 }
       | Some (`Home, []) -> stay { t with selected = 0; scroll = 0 }
       | Some (`End, []) -> stay { t with selected = 0; scroll = max_int / 4 }
@@ -240,18 +226,7 @@ let saved _env _geometry result t =
   match (t.editor, result) with
   | Some editor, Ok () -> ({ t with editor = None }, Screen.Message editor.success)
   | Some editor, Error why ->
-      ( {
-          t with
-          editor =
-            Some
-              {
-                editor with
-                form =
-                  Form.set_notice editor.form
-                    ("Settlements not confirmed: " ^ why ^ " Reload to inspect before retrying.");
-              };
-        },
-        Screen.Stay )
+      (editing t (Form.set_notice editor.form (not_confirmed why)) editor.success, Screen.Stay)
   | None, _ -> (t, Screen.Stay)
 
 let paint (env : Screen.env) (geometry : Screen.geometry) t =
@@ -289,6 +264,7 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
         [ tr "No selected commitment."; ""; tr "Press 'n' to add a new settlement commitment." ]
     | Ok _, Some r ->
         let rem = Stl.outstanding r in
+        let money = money env r.measure in
         let desc = match r.label with Some l -> l | None -> "(no description)" in
         let effective = match r.effective_on with Some d -> d | None -> "(date unknown)" in
         [
@@ -296,10 +272,10 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
           "Description: " ^ desc;
           "Direction:   " ^ r.debtor ^ " -> " ^ r.creditor;
           "Measure:     " ^ r.measure;
-          "Committed:   " ^ amount env r.measure r.committed ^ " " ^ r.measure;
-          "Settled:     " ^ amount env r.measure r.settled ^ " " ^ r.measure;
-          "Adjusted:    " ^ amount env r.measure r.extinguished ^ " " ^ r.measure;
-          "Remaining:   " ^ amount env r.measure rem ^ " " ^ r.measure;
+          "Committed:   " ^ money r.committed;
+          "Settled:     " ^ money r.settled;
+          "Adjusted:    " ^ money r.extinguished;
+          "Remaining:   " ^ money rem;
         ]
         @ (if declared env r.measure then []
            else
@@ -310,13 +286,9 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
             "Effective:   " ^ effective;
             "";
             "Allocations:";
-            (if Z.gt r.settled Z.zero then
-               Printf.sprintf "  Settled payment: %s %s" (amount env r.measure r.settled) r.measure
+            (if Z.gt r.settled Z.zero then "  Settled payment: " ^ money r.settled
              else "  Direct settlement: (none)");
-            (if Z.gt r.extinguished Z.zero then
-               Printf.sprintf "  Non-payment reduction: %s %s"
-                 (amount env r.measure r.extinguished)
-                 r.measure
+            (if Z.gt r.extinguished Z.zero then "  Non-payment reduction: " ^ money r.extinguished
              else "  Reductions: (none)");
             "";
             "Actions:";
@@ -325,7 +297,7 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
             "  n         : Add new settlement commitment";
           ]
   in
-  let right_width = if width >= 80 then width - max 36 (min 58 (width * 52 / 100)) - 1 else width in
+  let right_width = snd (Panel.split_widths width) in
   let is_detail = t.pane = Detail_pane in
   Panel.split ~width_of ~width ~height ~left_focused:(not is_detail) ~left_title
     ~left_scroll:t.list_scroll
