@@ -1,19 +1,15 @@
 (* Cancellation captures its review evidence; the existing writer rechecks lifecycle and base. *)
 module B = Bakhlo_household.Book
-module Day = Bakhlo_household.Day
-module A = Draft
 module O = Ui_render
 module Form = Ui_form
-module Panel = Ui_panel
+module Flow = Edit_flow
 
 type t = {
   book : B.t;
   target : B.plan;
   base_revision : string;
-  form : Form.t;
-  preview : bool;
-  cancel_selected : bool;
-  scroll : int;
+  flow : Flow.t;
+  cancel_selected : bool;  (** The Preview's choice; Keep until changed. *)
 }
 
 type outcome = Updated of t | Closed | Publish of string * string * string
@@ -29,92 +25,58 @@ let create ~book ~base_revision ~day (target : B.plan) =
         ]
       ()
   in
-  { book; target; base_revision; form; preview = false; cancel_selected = false; scroll = 0 }
+  { book; target; base_revision; flow = Flow.create form; cancel_selected = false }
 
 let base_revision t = t.base_revision
-let day t = Option.value ~default:"" (Form.get_text t.form "date")
-let is_preview t = t.preview
+let day t = Flow.text t.flow "date"
+let is_preview t = t.flow.preview
 let with_publish_error t = { t with cancel_selected = false }
-
-let edit t =
-  {
-    t with
-    preview = false;
-    cancel_selected = false;
-    scroll = 0;
-    form = Form.set_focused (Form.set_notice t.form "") 0;
-  }
-
-let with_notice t notice = { t with form = Form.set_notice t.form notice }
+let edit t = { t with flow = Flow.edit t.flow; cancel_selected = false }
+let stopped = "Writes stopped; cancellation retained."
 
 let dimensions (width, height) =
   if width >= 76 && height >= 19 then (min 72 (width - 4), min 24 (height - 2))
   else (max 0 width, max 0 height)
 
-let viewport ~dimensions:(width, height) ~width_of t =
-  let rows =
-    [ "Cancel on: " ^ day t; "Retirement keeps history; no deletion."; "" ]
-    @ Book_detail.plan_lines t.book t.target
-    |> List.concat_map (O.wrap_text ~width_of (max 1 (width - 6)))
-  in
-  (rows, Panel.preview_window ~height ~count:(List.length rows) ~scroll:t.scroll ())
+let review_rows t =
+  [ "Cancel on: " ^ day t; "Retirement keeps history; no deletion."; "" ]
+  @ Book_detail.plan_lines t.book t.target
 
-let handle ~blocked ~dimensions:((width, height) as dimensions) ~width_of t input =
-  let _, view = viewport ~dimensions ~width_of t in
-  let t = { t with scroll = view.start } in
+let handle ~blocked ~dimensions ~width_of t input =
+  let flow, view = Flow.review ~dimensions ~width_of (review_rows t) t.flow in
+  let t = { t with flow } in
   match input with
   | `Key ((`Escape | `ASCII 'q' | `ASCII 'Q'), []) -> Closed
-  | _ when not t.preview -> (
-      match Form.handle_input t.form input with
-      | Form.Cancel -> Closed
-      | Form.Updated form -> Updated { t with form }
-      | Form.Submit form -> (
-          let t = { t with form } in
-          if blocked then Updated (with_notice t "Writes stopped; cancellation retained.")
-          else
-            match Day.normalize (day t) with
-            | Ok day when Day.is_valid day ->
-                Updated
-                  {
-                    t with
-                    preview = true;
-                    cancel_selected = false;
-                    scroll = 0;
-                    form = Form.set_notice (Form.set_text form "date" day) "";
-                  }
-            | _ -> Updated (with_notice t "Enter a real Gregorian date.")))
+  | _ when not (is_preview t) -> (
+      (* The choice is Keep whenever the form is open, so the Preview opens on Keep. *)
+      match Flow.submit_date ~blocked ~stopped flow input with
+      | `Cancel -> Closed
+      | `Flow flow -> Updated { t with flow })
   | `Key (`ASCII ('e' | 'E'), []) -> Updated (edit t)
   | `Key ((`Tab | `Arrow `Left | `Arrow `Right), []) | `Key (`Tab, [ `Shift ]) ->
       Updated { t with cancel_selected = not t.cancel_selected }
-  | `Key ((`Arrow (`Up | `Down) | `ASCII ('j' | 'k') | `Page _ | `Home | `End), []) ->
-      Updated { t with scroll = Panel.review_scroll view input }
-  | `Key (`Enter, []) ->
-      if not t.cancel_selected then Closed
-      else if blocked then Updated (with_notice t "Writes stopped; cancellation retained.")
-      else if width < 46 || height < 14 || view.capacity = 0 || (height < 16 && view.last > 0) then
-        Updated (with_notice t "Enlarge terminal to review the Scheduled effects.")
-      else if view.start < view.last then
-        Updated (with_notice t "Review to the end before cancelling.")
-      else Publish (t.target.id, day t, t.base_revision)
+  | _ when Flow.review_key input -> Updated { t with flow = Flow.scroll view input flow }
+  | `Key (`Enter, []) when not t.cancel_selected -> Closed
+  | `Key (`Enter, []) -> (
+      match
+        Flow.ready ~blocked ~stopped ~smallest:(46, 14) ~tall:16
+          ~enlarge:"Enlarge terminal to review the Scheduled effects."
+          ~unread:"Review to the end before cancelling." ~dimensions view
+      with
+      | Error notice -> Updated { t with flow = Flow.with_notice flow notice }
+      | Ok () -> Publish (t.target.id, day t, t.base_revision))
   | _ -> Updated t
 
 let footer t =
-  if t.preview then
+  if is_preview t then
     [
       "Tab/Left/Right select  Enter confirm  Esc/q keep"; "j/k PgUp/Dn Home/End review  e edit date";
     ]
   else [ "Enter preview  Tab action  Esc/q keep"; "No Scheduled change before confirmation" ]
 
-let screen ~dimensions:((width, height) as dimensions) ~width_of t =
-  let rows =
-    if not t.preview then Form.render_panel ~width_of ~width ~height t.form
-    else
-      let rows, view = viewport ~dimensions ~width_of t in
-      let actions =
-        if t.cancel_selected then " [Cancel Scheduled]  Keep" else " Cancel Scheduled  [Keep]"
-      in
-      Panel.preview ~width_of ~width ~height ~title:"Scheduled / Cancel / Preview"
-        ~scroll:view.start ~notice:(Form.notice t.form) ~action:actions rows
+let screen ~dimensions ~width_of t =
+  let action =
+    if t.cancel_selected then " [Cancel Scheduled]  Keep" else " Cancel Scheduled  [Keep]"
   in
-  List.filteri (fun i _ -> i < max 0 height) rows
-  |> List.map (fun (style, text) -> (style, O.pad ~width_of width text))
+  Flow.screen ~dimensions ~width_of ~title:"Scheduled / Cancel / Preview" ~action (review_rows t)
+    t.flow

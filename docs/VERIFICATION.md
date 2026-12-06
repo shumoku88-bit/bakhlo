@@ -11,6 +11,20 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Edit_flow on two editors, a trial (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- A throwaway executable held the old (HEAD) date correction and Scheduled cancellation
+  sessions beside the new ones and drove both with the same random keys (up to 30 per
+  session, terminal sizes from 40×10 to 120×40, writes sometimes stopped, start days valid
+  and not): outcome, Publish payload, Preview state, day, footer and screen after every
+  key. Three seeds of 20,000 sessions each: 2,539,187 answers, 0 differences. Making
+  "read to the end" one row stricter gave 3,132 differences in 777,388.
+- 200,000 Preview keys with a screen after each (old against new, three runs): 18.46/18.57/
+  18.31 s against 18.32/18.53/18.28 s.
+- Lines: the two sessions 226 → 159; `Edit_flow` adds 113 (62 + 51 in its `.mli`).
+- CI for `52c7e88`: see the next entry.
+
 ## Finish tui/protocol (2026-12-06)
 
 - Read `screen.ml` and `screen.mli`: types the Shell and the screens share, and three small
