@@ -11,6 +11,21 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/exchange (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old and new Exchange editors were driven side by side: 30,000 opened editors per seed,
+  fields filled at random (dates, Loci, Measures and amounts both good and bad, a third of
+  them filled correctly), half starting on the buttons, then 25 steps of random keys,
+  terminal sizes and publish outcomes, comparing the state, the request, footer, overlay
+  and caret after every step. Three seeds, 2,250,000 steps, 52,604 in Preview, 13,037
+  publications, 0 differences; every refusal (date, each token, each amount, unadmitted
+  Locus, equal Measures, terminal too small, conflict) appeared. Checking Source Measure
+  before Destination Locus gave 1,532 differences in 750,000; another word for an empty
+  description gave 8,508.
+- Not timed: a check on each submit, with the same calls.
+- CI for `de737a6` passed.
+
 ## Finish tui/screens/day (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

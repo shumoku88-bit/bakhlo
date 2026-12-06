@@ -59,18 +59,14 @@ let exchange_form ~book ~default_date =
       ]
     ()
 
-let review_form ~canon_day ~memo ~src_locus ~src_measure ~src_quanta_str ~dst_locus ~dst_measure
-    ~dst_quanta_str =
-  let memo_line =
-    match memo with Some m -> "Description:        " ^ m | None -> "Description:        (none)"
-  in
+let review_form ~day ~memo ~source ~destination =
   Form.create ~id:"review_exchange" ~title:"Exchange / Preview"
     ~summary:
       [
-        "Date:               " ^ canon_day;
-        memo_line;
-        Printf.sprintf "Source Effect:      -%s %s at %s" src_quanta_str src_measure src_locus;
-        Printf.sprintf "Destination Effect: +%s %s at %s" dst_quanta_str dst_measure dst_locus;
+        "Date:               " ^ day;
+        ("Description:        " ^ if memo = "" then "(none)" else memo);
+        "Source Effect:      -" ^ source;
+        "Destination Effect: +" ^ destination;
         "Exact observed quantities only; no FX rate is inferred.";
       ]
     ~fields:[ Form.action_buttons ~confirm:"Publish Exchange" ~cancel:"Edit" () ]
@@ -80,81 +76,75 @@ let review_form ~canon_day ~memo ~src_locus ~src_measure ~src_quanta_str ~dst_lo
 let open_editor ~book ~default_date _t =
   { editor = Some (Editing (exchange_form ~book ~default_date)) }
 
+let ( let* ) = Result.bind
+
+(* The checked exchange and its preview, or the notice that stops it, in the
+   order the form reads. *)
+let checked (env : Screen.env) form =
+  let text id = String.trim (Option.value ~default:"" (Form.get_text form id)) in
+  let token refusal text =
+    if text = "" || String.exists (fun c -> String.contains " \t\n\r" c) text then Error refusal
+    else Ok text
+  in
+  let amount measure field id =
+    Result.map_error
+      (Amount_refusal.say ~book:env.book ~measure ~field)
+      (B.parse_amount env.book ~measure (text id))
+  in
+  let* day =
+    Result.map_error (fun _ -> tr "Invalid date (YYYY-MM-DD).") (Day.normalize (text "date"))
+  in
+  let* src_locus =
+    token (tr "Source Locus must be a nonempty single-line token.") (text "source_locus")
+  in
+  let* dst_locus =
+    token (tr "Destination Locus must be a nonempty single-line token.") (text "destination_locus")
+  in
+  let* src_measure =
+    token (tr "Source Measure must be a nonempty single-line token.") (text "source_measure")
+  in
+  let* dst_measure =
+    token
+      (tr "Destination Measure must be a nonempty single-line token.")
+      (text "destination_measure")
+  in
+  let* src_quanta = amount src_measure "Source amount" "source_amount" in
+  let* dst_quanta = amount dst_measure "Destination amount" "destination_amount" in
+  let unapproved =
+    match B.approved_loci env.book with
+    | None -> []
+    | Some ids -> List.filter (fun locus -> not (List.mem locus ids)) [ src_locus; dst_locus ]
+  in
+  let* () =
+    if unapproved = [] then Ok ()
+    else Error (Printf.sprintf "Locus '%s' is not admitted." (String.concat ", " unapproved))
+  in
+  let* entry =
+    Result.map_error
+      (fun _ -> tr "Source and destination Measures must differ.")
+      (Bakhlo_household.Record.exchange ~new_id:env.new_id ~day ~memo:(text "memo")
+         ~from:(src_locus, src_measure, src_quanta)
+         ~into:(dst_locus, dst_measure, dst_quanta))
+  in
+  let side locus measure quanta =
+    Printf.sprintf "%s %s at %s" (B.format env.book measure quanta) measure locus
+  in
+  Ok
+    ( review_form ~day ~memo:(text "memo")
+        ~source:(side src_locus src_measure src_quanta)
+        ~destination:(side dst_locus dst_measure dst_quanta),
+      entry )
+
+let editing form = ({ editor = Some (Editing form) }, Screen.Stay)
+let reviewing r form = ({ editor = Some (Review { r with form }) }, Screen.Stay)
+
 let submit_editing (env : Screen.env) submitted =
-  let refuse notice =
-    ({ editor = Some (Editing (Form.set_notice submitted notice)) }, Screen.Stay)
-  in
-  let text id = Option.value ~default:"" (Form.get_text submitted id) |> String.trim in
-  let src_locus = text "source_locus" and src_measure = text "source_measure" in
-  let dst_locus = text "destination_locus" and dst_measure = text "destination_measure" in
-  let valid_token s =
-    s <> ""
-    && (not (String.contains s ' '))
-    && (not (String.contains s '\t'))
-    && (not (String.contains s '\n'))
-    && not (String.contains s '\r')
-  in
-  match Day.normalize (text "date") with
-  | Error _ -> refuse (tr "Invalid date (YYYY-MM-DD).")
-  | Ok canon_day -> (
-      if not (valid_token src_locus) then
-        refuse (tr "Source Locus must be a nonempty single-line token.")
-      else if not (valid_token dst_locus) then
-        refuse (tr "Destination Locus must be a nonempty single-line token.")
-      else if not (valid_token src_measure) then
-        refuse (tr "Source Measure must be a nonempty single-line token.")
-      else if not (valid_token dst_measure) then
-        refuse (tr "Destination Measure must be a nonempty single-line token.")
-      else
-        match B.parse_amount env.book ~measure:src_measure (text "source_amount") with
-        | Error why ->
-            refuse
-              (Amount_refusal.say ~book:env.book ~measure:src_measure ~field:"Source amount" why)
-        | Ok src_quanta -> (
-            match B.parse_amount env.book ~measure:dst_measure (text "destination_amount") with
-            | Error why ->
-                refuse
-                  (Amount_refusal.say ~book:env.book ~measure:dst_measure
-                     ~field:"Destination amount" why)
-            | Ok dst_quanta -> (
-                let unapproved =
-                  match B.approved_loci env.book with
-                  | None -> []
-                  | Some ids ->
-                      List.filter (fun loc -> not (List.mem loc ids)) [ src_locus; dst_locus ]
-                in
-                if unapproved <> [] then
-                  refuse
-                    (Printf.sprintf "Locus '%s' is not admitted." (String.concat ", " unapproved))
-                else
-                  let memo = match text "memo" with "" -> None | m -> Some m in
-                  match
-                    Bakhlo_household.Record.exchange ~new_id:env.new_id ~day:canon_day
-                      ~memo:(text "memo")
-                      ~from:(src_locus, src_measure, src_quanta)
-                      ~into:(dst_locus, dst_measure, dst_quanta)
-                  with
-                  | Error _ -> refuse (tr "Source and destination Measures must differ.")
-                  | Ok entry ->
-                      let form =
-                        review_form ~canon_day ~memo ~src_locus ~src_measure
-                          ~src_quanta_str:(B.format env.book src_measure src_quanta)
-                          ~dst_locus ~dst_measure
-                          ~dst_quanta_str:(B.format env.book dst_measure dst_quanta)
-                      in
-                      ( {
-                          editor =
-                            Some
-                              (Review
-                                 {
-                                   form;
-                                   editing = submitted;
-                                   base = env.revision;
-                                   transaction =
-                                     { Bakhlo_household.Record.entry; replace = false; plan = None };
-                                 });
-                        },
-                        Screen.Stay ))))
+  match checked env submitted with
+  | Error notice -> editing (Form.set_notice submitted notice)
+  | Ok (form, entry) ->
+      let transaction = { Bakhlo_household.Record.entry; replace = false; plan = None } in
+      ( { editor = Some (Review { form; editing = submitted; transaction; base = env.revision }) },
+        Screen.Stay )
 
 let handle (env : Screen.env) (geometry : Screen.geometry) t input =
   match t.editor with
@@ -162,29 +152,18 @@ let handle (env : Screen.env) (geometry : Screen.geometry) t input =
   | Some (Editing form) -> (
       match Form.handle_input form input with
       | Form.Cancel -> ({ editor = None }, Screen.Stay)
-      | Form.Updated form -> ({ editor = Some (Editing form) }, Screen.Stay)
+      | Form.Updated form -> editing form
       | Form.Submit submitted -> submit_editing env submitted)
   | Some (Review r) -> (
       match Form.handle_input r.form input with
-      | Form.Cancel -> ({ editor = Some (Editing r.editing) }, Screen.Stay)
-      | Form.Updated form -> ({ editor = Some (Review { r with form }) }, Screen.Stay)
+      | Form.Cancel -> editing r.editing
+      | Form.Updated form -> reviewing r form
       | Form.Submit submitted ->
           if not (Ui_overlay.form_fits ~width_of:geometry.width_of ~body:geometry.body submitted)
           then
-            ( {
-                editor =
-                  Some
-                    (Review
-                       {
-                         r with
-                         form =
-                           Form.set_notice submitted
-                             (tr
-                                "Enlarge the terminal to review the full exchange before \
-                                 publishing.");
-                       });
-              },
-              Screen.Stay )
+            reviewing r
+              (Form.set_notice submitted
+                 (tr "Enlarge the terminal to review the full exchange before publishing."))
           else
             ( { editor = Some (Review { r with form = submitted }) },
               Screen.Publish (Commit_transaction { transaction = r.transaction; base = r.base }) ))
