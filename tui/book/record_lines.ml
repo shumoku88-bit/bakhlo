@@ -1,7 +1,6 @@
 (* One-line presentations of Actual entries and Scheduled plans for record lists:
    exact amounts, never a guessed total for split or multi-Measure entries. *)
 module B = Bakhlo_household.Book
-module A = Draft
 module O = Ui_render
 module W = Record_browser
 
@@ -20,9 +19,7 @@ let row_title book = function
       in
       entry.day ^ "  " ^ Option.value ~default:"(no description)" entry.memo ^ "  " ^ amount
   | W.Scheduled_plan plan ->
-      let total =
-        List.fold_left (fun n (_, v) -> if Z.sign v > 0 then Z.add n v else n) Z.zero plan.changes
-      in
+      let total = Book_detail.positive_total (List.map snd plan.changes) in
       let status =
         if plan.paid_by <> None then "[Paid]"
         else if plan.cancelled_on <> None then "[Cancelled]"
@@ -85,41 +82,3 @@ let actual_table ~width_of ~width book rows =
       rows
   in
   ("  " ^ table "Date" "Description" "Amount", titles)
-
-let scheduled_table ~width_of ~width book rows =
-  let room = max 0 (width - 8) in
-  let plans = List.filter_map (function W.Scheduled_plan p -> Some p | _ -> None) rows in
-  let amount_w =
-    min 20
-      (max 10
-         (List.fold_left
-            (fun n (p : B.plan) ->
-              let total =
-                List.fold_left
-                  (fun acc (_, v) -> if Z.sign v > 0 then Z.add acc v else acc)
-                  Z.zero p.changes
-              in
-              let amt_str = B.format book p.measure total ^ " " ^ p.measure in
-              max n (width_of amt_str))
-            0 plans))
-  in
-  let status_w = 11 in
-  let row_line (p : B.plan) =
-    let total =
-      List.fold_left (fun n (_, v) -> if Z.sign v > 0 then Z.add n v else n) Z.zero p.changes
-    in
-    let status =
-      if p.paid_by <> None then "[Paid]"
-      else if p.cancelled_on <> None then "[Cancelled]"
-      else "[Open]"
-    in
-    let amt = B.format book p.measure total ^ " " ^ p.measure in
-    if room < 40 then
-      O.clip_text ~width_of room (p.day ^ "  " ^ O.visible p.id ^ "  " ^ amt ^ "  " ^ status)
-    else
-      let id_w = max 6 (room - 10 - 2 - amount_w - 2 - status_w) in
-      O.pad ~width_of 10 p.day ^ "  "
-      ^ O.pad ~width_of id_w (O.visible p.id)
-      ^ "  " ^ O.pad_left ~width_of amount_w amt ^ "  " ^ status
-  in
-  List.map (function W.Scheduled_plan p -> row_line p | row -> row_title book row) rows

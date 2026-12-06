@@ -12,6 +12,8 @@ let quantity ~book ~measure locus =
   | Book_display.Unsupported -> tr "Unknown"
   | Exact n -> B.format book measure n
 
+let positive_total = List.fold_left (fun n v -> if Z.sign v > 0 then Z.add n v else n) Z.zero
+
 let signed book measure amount =
   (if Z.sign amount > 0 then "+" else "") ^ B.format book measure amount ^ " " ^ measure
 
@@ -115,11 +117,7 @@ let preview_rows book (transaction : Bakhlo_household.Record.transaction) =
   | first :: _ ->
       let measure = first.B.measure in
       let total =
-        List.fold_left
-          (fun n posting ->
-            let value = posting.B.amount in
-            if Z.sign value > 0 then Z.add n value else n)
-          Z.zero transaction.entry.effects
+        positive_total (List.map (fun (p : B.posting) -> p.amount) transaction.entry.effects)
       in
       [ (O.Heading, tr "Balanced total:" ^ " " ^ B.format book measure total ^ " " ^ measure) ]
 
@@ -127,11 +125,7 @@ let plan_preview_rows book ~replace (plan : B.plan) =
   [ (O.Plain, if replace then tr "Edit Scheduled (same ID)" else tr "Create new Scheduled") ]
   @ plan_rows book plan
   @
-  let total =
-    List.fold_left
-      (fun n (_, value) -> if Z.sign value > 0 then Z.add n value else n)
-      Z.zero plan.changes
-  in
+  let total = positive_total (List.map snd plan.changes) in
   [
     (O.Heading, tr "Balanced total:" ^ " " ^ B.format book plan.measure total ^ " " ^ plan.measure);
   ]

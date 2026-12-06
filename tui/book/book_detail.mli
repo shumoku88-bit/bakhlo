@@ -7,6 +7,9 @@ module B = Bakhlo_household.Book
 val quantity : book:B.t -> measure:string -> string -> string
 (** [Book_display.quantity_value] as text: the Measure's exact decimals, or "Unknown". *)
 
+val positive_total : Z.t list -> Z.t
+(** The sum of the positive amounts: what a balanced movement or plan moves. *)
+
 val entry_lines : B.t -> B.entry -> string list
 (** Every Effect with its exact quantity and key, then the entry's facts and the
     Scheduled occurrences it completed. *)

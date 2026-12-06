@@ -20,8 +20,7 @@ type t = { rows : row list }
 let empty = { rows = [] }
 let outstanding r = Z.sub (Z.sub r.committed r.settled) r.extinguished
 let is_open r = Z.gt (outstanding r) Z.zero
-let open_rows t = List.filter is_open t.rows
-let visible_rows t = function Open_only -> open_rows t | All -> t.rows
+let visible_rows t = function Open_only -> List.filter is_open t.rows | All -> t.rows
 let find_row t id = List.find_opt (fun r -> String.equal r.id id) t.rows
 
 let next_id t =
@@ -51,8 +50,7 @@ let valid_row r =
 
 let add_row t ~id ?label ~debtor ~creditor ~measure ~committed ?(source_event = "")
     ?(source_effect = "") ?effective_on () =
-  if List.exists (fun r -> String.equal r.id id) t.rows then
-    Error (Printf.sprintf "Commitment with ID %s already exists." id)
+  if find_row t id <> None then Error (Printf.sprintf "Commitment with ID %s already exists." id)
   else if Z.leq committed Z.zero then Error "Committed amount must be greater than zero."
   else
     let new_row =
@@ -122,11 +120,10 @@ let parse_line raw_line =
     | id :: label :: debtor :: creditor :: measure :: committed :: settled :: extinguished :: rest
       when List.length rest <= 3 -> (
         try
-          let source_event = match rest with ev :: _ -> ev | [] -> "" in
-          let source_effect = match rest with _ :: eff :: _ -> eff | _ -> "" in
-          let effective_on =
-            match rest with _ :: _ :: d :: _ when d <> "" -> Some d | _ -> None
-          in
+          (* The source event, its effect and the day, each optional. *)
+          let extra i = Option.value ~default:"" (List.nth_opt rest i) in
+          let source_event = extra 0 and source_effect = extra 1 in
+          let effective_on = match extra 2 with "" -> None | day -> Some day in
           let label = if label = "" then None else Some label in
           let row =
             {

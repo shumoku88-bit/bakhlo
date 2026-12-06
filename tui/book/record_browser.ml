@@ -1,7 +1,6 @@
 (* A browsable list of Actual entries and Scheduled plans: text / Locus / day
    filters, order, and a selection that follows the stable record identity. *)
 module B = Bakhlo_household.Book
-module A = Draft
 
 type family = Actual_row | Scheduled_row
 type row = Actual_entry of B.entry | Scheduled_plan of B.plan
@@ -71,19 +70,13 @@ let sync t rows =
         in
         find 0 rows
   in
-  let selected = max 0 (min (max 0 (List.length rows - 1)) selected) in
+  let selected = Ui_panel.clamp_index ~count:(List.length rows) selected in
   { t with selected; selected_id = Option.map identity (List.nth_opt rows selected) }
 
 let selected_row t rows = List.nth_opt rows t.selected
 
 let move t rows delta =
-  let last = max 0 (List.length rows - 1) in
-  let current = max 0 (min last t.selected) in
-  let selected =
-    if delta > 0 then current + min delta (last - current)
-    else if delta < -current then 0
-    else current + delta
-  in
+  let selected = Ui_panel.move ~last:(List.length rows - 1) ~position:t.selected delta in
   { t with selected; selected_id = Option.map identity (List.nth_opt rows selected) }
 
 let reset t = { t with selected = 0; selected_id = None }

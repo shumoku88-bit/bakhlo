@@ -11,6 +11,24 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/book (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- A throwaway executable held the old (HEAD) `Book_detail`, `Record_browser`, `Record_lines`
+  and `Settlement_data` beside the new ones and compared them on random synthetic books
+  (0 to 39 entries, split and two-Measure entries, plans open, paid and cancelled) and
+  random settlement files (bad days, duplicates, CRLF, missing columns): every entry's and
+  plan's detail and Preview rows, amounts, filtered and sorted lists, `sync`/`move`, table
+  rows, and settle/reduce/retract/add. Three seeds of 3,000 books: 874,129 answers,
+  0 differences. On an earlier generator (one seed, 274,310 answers), putting Scheduled
+  before Actual on the same day gave 119 differences and reading the source effect from
+  the wrong column gave 446.
+- On a 109,500-entry synthetic book, building the unfiltered list and selecting by
+  identity took 187–223 ms with the old code and 177–216 ms with the new (six runs each).
+  An explicit row comparison in place of `compare` on (family, ID) was no faster, so the
+  sort stays as it was.
+- CI for `7568c19` passed.
+
 ## Finish tui/kit (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
