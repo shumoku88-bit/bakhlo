@@ -11,6 +11,33 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/actual (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old Actual screen (with its old workspace and period picker) and the new one were
+  driven side by side: 2,000 runs per seed over random books of up to 60 entries (two
+  Measures, roles with and without EXPENSE, wide amounts, Japanese and long memos, days
+  near and far from today), boundary-presets.tsv missing, unreadable, malformed or holding
+  a cycle, three todays, the Measure switched, a retained draft, 60 steps each of random
+  keys (every pane, sort, search with typed text, the period picker, window and year
+  moves, record actions), focus-day entries, book changes, reloads and saves, comparing
+  state, request, rows, footer, title, subtitle, overlay, caret, context and the
+  workspace queries after every step (without sharing). Three seeds, 360,000 steps,
+  30,872 record actions, 5,250 drills, 53,426 steps in the picker, 49,626 typing a
+  search, 0 differences. The search line now types with Line_edit.typed, which refuses
+  control scalars (U+0000–U+001F, U+007F–U+009F) the old line accepted; the drive types
+  printable scalars only.
+- Planted bugs, 30,000 steps each: one Actual row past the end 2,603 differences; the
+  search ignoring the day 9; a reopened window keeping its list tops 284; Shift-X no
+  longer reversing 416; the picker's period keys reversed 2,360.
+- On 109,500 entries (a cycle window), best of 7: j 5.0–5.2 ms before and after, the
+  rows 10.6–11.7 and 10.8–11.5 ms, a search key 10.8–10.9 ms. The picker's Today days
+  by List.sort_uniq 16.6–17.4 ms against 22.7–23.4 ms with the Hashtbl; the ledger's
+  bounds stay on String.compare (6.1–8.2 ms) because min/max takes 11.5–11.8 ms.
+- Noted, not changed: after a publication the "Selected Locus is no longer in scope"
+  notice cannot appear, because the Loci it searches come from the book before.
+- CI for `24de182` passed.
+
 ## Finish tui/screens/scheduled (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

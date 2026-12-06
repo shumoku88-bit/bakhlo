@@ -6,7 +6,6 @@
 
 module B = Bakhlo_household.Book
 module Day = Bakhlo_household.Day
-module A = Draft
 module O = Ui_render
 module Panel = Ui_panel
 module Roles = Locus_roles
@@ -90,32 +89,14 @@ let notice t = t.notice
 
 (* The period filter and its window are the Screen's choice; the workspace keeps
    the scope so a drill return restores the selection in the same window. *)
-let set_period period t =
-  { t with period; period_offset = 0; pending_selection = true; notice = ""; list_tops = (0, 0) }
+(* A new window opens at its current position and selects its default day again. *)
+let reopened t =
+  { t with period_offset = 0; pending_selection = true; notice = ""; list_tops = (0, 0) }
 
-let set_period_offset offset t =
-  { t with period_offset = offset; pending_selection = true; notice = ""; list_tops = (0, 0) }
-
-let set_focus_day day t =
-  {
-    t with
-    focus_day = Some day;
-    period_offset = 0;
-    pending_selection = true;
-    notice = "";
-    list_tops = (0, 0);
-  }
-
-let set_window period ~focus_day t =
-  {
-    t with
-    period;
-    focus_day = Some focus_day;
-    period_offset = 0;
-    pending_selection = true;
-    notice = "";
-    list_tops = (0, 0);
-  }
+let set_period period t = reopened { t with period }
+let set_period_offset offset t = { (reopened t) with period_offset = offset }
+let set_focus_day day t = reopened { t with focus_day = Some day }
+let set_window period ~focus_day t = reopened { t with period; focus_day = Some focus_day }
 
 let period_name = function
   | Today -> "Day"
@@ -151,24 +132,19 @@ let loci_of_records records =
 
 let locus_at loci row = if row = 0 then None else List.nth_opt loci (row - 1)
 
-let contains_insensitive needle haystack =
-  if needle = "" then true
+(* Every entry when the query is empty; else the entries whose memo, ID, day or a
+   Locus (ID or label) contains it, in any case. *)
+let matches_search ~book query =
+  if query = "" then fun _ -> true
   else
-    Base.String.is_substring (String.lowercase_ascii haystack)
-      ~substring:(String.lowercase_ascii needle)
-
-let matches_search ~book t (record : B.entry) =
-  if t.search_query = "" then true
-  else
-    contains_insensitive t.search_query (Option.value ~default:"" record.memo)
-    || contains_insensitive t.search_query record.id
-    || contains_insensitive t.search_query record.day
-    || List.exists
-         (fun (p : B.posting) ->
-           let token = p.B.locus in
-           let label = B.label book token in
-           contains_insensitive t.search_query token || contains_insensitive t.search_query label)
-         record.effects
+    let needle = String.lowercase_ascii query in
+    let found text = Base.String.is_substring (String.lowercase_ascii text) ~substring:needle in
+    fun (e : B.entry) ->
+      found (Option.value ~default:"" e.memo)
+      || found e.id || found e.day
+      || List.exists
+           (fun (p : B.posting) -> found p.locus || found (B.label book p.locus))
+           e.effects
 
 (* The entry's EXPENSE total in one Measure: the amount order of the list. *)
 let entry_expense_amount ~roles ~measure (entry : B.entry) =
@@ -207,7 +183,7 @@ let filtered_entries ~ctx t ~records ~locus =
             List.exists (fun (p : B.posting) -> p.B.locus = locus) record.effects)
           records
   in
-  let filtered = List.filter (matches_search ~book t) by_locus in
+  let filtered = List.filter (matches_search ~book t.search_query) by_locus in
   List.sort
     (compare_entries ~sort:t.order ~roles:(B.roles ctx.book) ~measure:ctx.scope.measure)
     filtered
@@ -240,8 +216,6 @@ let expense_total book =
   fun entries ->
     let s = spending entries in
     totals_text ~book s.totals s.partial
-
-let shown_total ~ctx entries = expense_total ctx.book entries
 
 (* Day groups follow the list order; under an amount order there is no day to
    group by, so no header is drawn. *)
@@ -322,25 +296,11 @@ let listing_once ~ctx =
         last := Some (key, l);
         l
 
-let resolve ~ctx t =
-  let l = listing ~ctx t in
-  (l.loci, l.locus, l.records, l.groups, clamp_to ~ctx l t)
-
-let visible_entries ~ctx t =
-  let _, _, records, _, _ = resolve ~ctx t in
-  records
-
-let selected_entry ~ctx t =
-  let _, _, records, _, _ = resolve ~ctx t in
-  List.nth_opt records t.transaction_row
-
-let selected_locus ~ctx t =
-  let entries = scan_window ~book:ctx.book ~window:ctx.scope.window in
-  if t.locus_row = 0 then None else locus_at (loci_of_records entries) t.locus_row
-
-let clamp_state ~ctx t =
-  let _, _, _, _, clamped = resolve ~ctx t in
-  clamped
+let visible_entries ~ctx t = (listing ~ctx t).records
+let selected_entry ~ctx t = List.nth_opt (visible_entries ~ctx t) t.transaction_row
+let loci_in_scope ~ctx = loci_of_records (scan_window ~book:ctx.book ~window:ctx.scope.window)
+let selected_locus ~ctx t = locus_at (loci_in_scope ~ctx) t.locus_row
+let clamp_state ~ctx t = clamp_to ~ctx (listing ~ctx t) t
 
 (* After a publication the selection stays on the same Event, in the same
    window and the same order. *)
@@ -351,9 +311,7 @@ let returned_from_detail ~before_book ~after_book t =
       let ctx = { book = after_book; scope; warning = None } in
       let before = { book = before_book; scope; warning = None } in
       let locus = selected_locus ~ctx:before t in
-      let loci =
-        loci_of_records (List.filter (in_window ~window:scope.window) (B.entries before_book))
-      in
+      let loci = loci_in_scope ~ctx:before in
       let locus_row =
         match locus with
         | None -> 0
@@ -374,9 +332,7 @@ let returned_from_detail ~before_book ~after_book t =
       let target = Option.map (fun (e : B.entry) -> e.id) (selected_entry ~ctx:before t) in
       let records = visible_entries ~ctx base in
       let row =
-        match target with
-        | None -> None
-        | Some id -> List.find_index (fun (e : B.entry) -> e.id = id) records
+        Option.bind target (fun id -> List.find_index (fun (e : B.entry) -> e.id = id) records)
       in
       match row with
       | Some transaction_row -> ({ base with transaction_row }, base.notice)
@@ -473,8 +429,6 @@ let panel_geometry (width, height) =
     wide = writable >= 98 && tall;
   }
 
-let terminal_geometry dimensions = panel_geometry dimensions
-
 let detail_bounds g pane =
   ( (if g.wide then g.left_width else g.writable),
     if g.detail_height > 0 then g.detail_height else if pane = Details then g.panel_height else 0 )
@@ -501,157 +455,52 @@ let page_size geometry pane =
 
 (* 4. Navigation *)
 
-let loci_in_scope ~ctx =
-  let entries = scan_window ~book:ctx.book ~window:ctx.scope.window in
-  loci_of_records entries
-
-let move_previous ~ctx ~width_of:_ _geometry t =
-  match t.pane with
-  | Loci ->
-      if t.locus_row = 0 then { t with notice = "No previous Locus row." }
-      else
-        clamp_state ~ctx
-          {
-            t with
-            locus_row = t.locus_row - 1;
-            transaction_row = 0;
-            detail_scroll = 0;
-            notice = "";
-          }
-  | Transactions ->
-      if t.transaction_row = 0 then { t with notice = "No previous Actual row." }
-      else { t with transaction_row = t.transaction_row - 1; detail_scroll = 0; notice = "" }
-  | Details ->
-      if t.detail_scroll = 0 then { t with notice = "Top of Details." }
-      else { t with detail_scroll = t.detail_scroll - 1; notice = "" }
-
-let move_next ~ctx ~lists ~width_of geometry t =
-  match t.pane with
-  | Loci ->
-      let count = List.length (loci_in_scope ~ctx) in
-      if t.locus_row < count then
-        clamp_state ~ctx
-          {
-            t with
-            locus_row = t.locus_row + 1;
-            transaction_row = 0;
-            detail_scroll = 0;
-            notice = "";
-          }
-      else { t with notice = "No next Locus row." }
-  | Transactions ->
-      let count = (lists t).count in
-      if t.transaction_row + 1 < count then
-        { t with transaction_row = t.transaction_row + 1; detail_scroll = 0; notice = "" }
-      else { t with notice = "No next Actual row." }
-  | Details ->
-      let detail_end = detail_scroll_limit ~ctx ~width_of geometry t in
-      if t.detail_scroll >= detail_end then { t with notice = "End of Details." }
-      else { t with detail_scroll = t.detail_scroll + 1; notice = "" }
-
-let move_page_up ~ctx ~width_of:_ geometry t =
-  let ps = page_size geometry t.pane in
-  match t.pane with
-  | Loci ->
-      if t.locus_row = 0 then { t with notice = "Top of Locus list." }
-      else
-        clamp_state ~ctx
-          {
-            t with
-            locus_row = max 0 (t.locus_row - ps);
-            transaction_row = 0;
-            detail_scroll = 0;
-            notice = "";
-          }
-  | Transactions ->
-      if t.transaction_row = 0 then { t with notice = "Top of Actual list." }
-      else
-        { t with transaction_row = max 0 (t.transaction_row - ps); detail_scroll = 0; notice = "" }
-  | Details ->
-      if t.detail_scroll = 0 then { t with notice = "Top of Details." }
-      else { t with detail_scroll = max 0 (t.detail_scroll - ps); notice = "" }
-
-let move_page_down ~ctx ~lists ~width_of geometry t =
-  let ps = page_size geometry t.pane in
-  match t.pane with
-  | Loci ->
-      let count = List.length (loci_in_scope ~ctx) in
-      if t.locus_row >= count then { t with notice = "End of Locus list." }
-      else
-        clamp_state ~ctx
-          {
-            t with
-            locus_row = min count (t.locus_row + ps);
-            transaction_row = 0;
-            detail_scroll = 0;
-            notice = "";
-          }
-  | Transactions ->
-      let count = (lists t).count in
-      if count = 0 || t.transaction_row + 1 >= count then { t with notice = "End of Actual list." }
-      else
-        {
-          t with
-          transaction_row = min (count - 1) (t.transaction_row + ps);
-          detail_scroll = 0;
-          notice = "";
-        }
-  | Details ->
-      let detail_end = detail_scroll_limit ~ctx ~width_of geometry t in
-      if t.detail_scroll >= detail_end then { t with notice = "End of Details." }
-      else { t with detail_scroll = min detail_end (t.detail_scroll + ps); notice = "" }
-
-let move_home ~ctx t =
-  match t.pane with
-  | Loci ->
-      clamp_state ~ctx { t with locus_row = 0; transaction_row = 0; detail_scroll = 0; notice = "" }
-  | Transactions -> { t with transaction_row = 0; detail_scroll = 0; notice = "" }
-  | Details -> { t with detail_scroll = 0; notice = "" }
-
-let move_end ~ctx ~lists ~width_of geometry t =
-  match t.pane with
-  | Loci ->
-      let count = List.length (loci_in_scope ~ctx) in
-      clamp_state ~ctx
-        { t with locus_row = count; transaction_row = 0; detail_scroll = 0; notice = "" }
-  | Transactions ->
-      let count = (lists t).count in
-      let row = if count = 0 then 0 else count - 1 in
-      { t with transaction_row = row; detail_scroll = 0; notice = "" }
-  | Details -> { t with detail_scroll = detail_scroll_limit ~ctx ~width_of geometry t; notice = "" }
+(* One motion in the focused pane. Each pane names its position, its last position
+   (counted only when a motion needs it), how a move sets it and what each end says. *)
+let move ~ctx ~lists ~width_of geometry t motion =
+  let position, last, set, (first_step, last_step, first_page, last_page) =
+    match t.pane with
+    | Loci ->
+        ( t.locus_row,
+          (fun () -> List.length (loci_in_scope ~ctx)),
+          (fun locus_row ->
+            clamp_state ~ctx
+              { t with locus_row; transaction_row = 0; detail_scroll = 0; notice = "" }),
+          ( "No previous Locus row.",
+            "No next Locus row.",
+            "Top of Locus list.",
+            "End of Locus list." ) )
+    | Transactions ->
+        ( t.transaction_row,
+          (fun () -> (lists t).count - 1),
+          (fun transaction_row -> { t with transaction_row; detail_scroll = 0; notice = "" }),
+          ( "No previous Actual row.",
+            "No next Actual row.",
+            "Top of Actual list.",
+            "End of Actual list." ) )
+    | Details ->
+        ( t.detail_scroll,
+          (fun () -> detail_scroll_limit ~ctx ~width_of geometry t),
+          (fun detail_scroll -> { t with detail_scroll; notice = "" }),
+          ("Top of Details.", "End of Details.", "Top of Details.", "End of Details.") )
+  in
+  let say notice = { t with notice } and page = page_size geometry t.pane in
+  match motion with
+  | `Up -> if position = 0 then say first_step else set (position - 1)
+  | `Down -> if position >= last () then say last_step else set (position + 1)
+  | `Page_up -> if position = 0 then say first_page else set (max 0 (position - page))
+  | `Page_down ->
+      let last = last () in
+      if position >= last then say last_page else set (min last (position + page))
+  | `Home -> set 0
+  | `End -> set (max 0 (last ()))
 
 (* The order cycles by date first, then by EXPENSE amount. *)
 let cycle_order ~ctx t =
-  let reset order =
-    clamp_state ~ctx { t with order; transaction_row = 0; detail_scroll = 0; notice = "" }
-  in
-  match t.order with Newest -> reset Oldest | Oldest -> reset Largest | Largest -> reset Newest
+  let order = match t.order with Newest -> Oldest | Oldest -> Largest | Largest -> Newest in
+  clamp_state ~ctx { t with order; transaction_row = 0; detail_scroll = 0; notice = "" }
 
-let begin_search ~ctx t =
-  clamp_state ~ctx
-    {
-      t with
-      pane = Transactions;
-      locus_row = 0;
-      transaction_row = 0;
-      detail_scroll = 0;
-      search_query = "";
-      search_editing = true;
-      notice = "";
-    }
-
-let backspace_utf8 str =
-  if String.length str = 0 then ""
-  else
-    let rec find_last_char_start idx =
-      if idx <= 0 then 0
-      else
-        let byte = Char.code str.[idx] in
-        if byte land 0b1100_0000 <> 0b1000_0000 then idx else find_last_char_start (idx - 1)
-    in
-    let last_idx = find_last_char_start (String.length str - 1) in
-    String.sub str 0 last_idx
-
+(* A changed query lists from the first row again. *)
 let edit_search ~ctx t edit =
   clamp_state ~ctx
     {
@@ -662,8 +511,12 @@ let edit_search ~ctx t edit =
       notice = "";
     }
 
+let begin_search ~ctx t =
+  edit_search ~ctx { t with pane = Transactions; locus_row = 0; search_editing = true } (fun _ ->
+      "")
+
 let normalize_for_bounds ~ctx ~dimensions ~width_of t =
-  let geometry = terminal_geometry dimensions in
+  let geometry = panel_geometry dimensions in
   if t.detail_scroll = 0 then t
   else
     let maximum = detail_scroll_limit ~ctx ~width_of geometry t in
@@ -676,7 +529,7 @@ let next_pane = function Loci -> Transactions | Transactions -> Details | Detail
 let previous_pane = function Loci -> Details | Transactions -> Loci | Details -> Transactions
 
 let handle_key ~ctx ~lists ~dimensions ~width_of t (input : Ui_input.input) =
-  let geometry = terminal_geometry dimensions in
+  let geometry = panel_geometry dimensions in
   (* The default selection is applied once, when the workspace opens or the period
      window moves. *)
   let t = if t.pending_selection then clamp_to ~ctx (lists t) t else t in
@@ -684,34 +537,23 @@ let handle_key ~ctx ~lists ~dimensions ~width_of t (input : Ui_input.input) =
   if t.search_editing then
     match input with
     | `Key (`Enter, _) -> ({ t with search_editing = false; notice = "" }, Stay)
-    | `Key (`Escape, _) ->
-        let cleared =
-          clamp_state ~ctx
-            {
-              t with
-              search_query = "";
-              search_editing = false;
-              transaction_row = 0;
-              detail_scroll = 0;
-              notice = "";
-            }
-        in
-        (cleared, Stay)
-    | `Key (`Backspace, _) -> (edit_search ~ctx t backspace_utf8, Stay)
-    | `Key (`ASCII c, _) when c >= ' ' && c <= '~' ->
-        (edit_search ~ctx t (fun curr -> curr ^ String.make 1 c), Stay)
-    | `Key (`Uchar u, _) -> (edit_search ~ctx t (fun curr -> curr ^ O.utf8 u), Stay)
+    | `Key (`Escape, _) -> ({ (edit_search ~ctx t (fun _ -> "")) with search_editing = false }, Stay)
+    | `Key (`Backspace, _) -> (edit_search ~ctx t Line_edit.backspace, Stay)
+    | `Key (key, _) -> (
+        match Line_edit.typed key with
+        | Some text -> (edit_search ~ctx t (fun query -> query ^ text), Stay)
+        | None -> (t, Stay))
     | _ -> (t, Stay)
   else
     let focus pane = ({ t with pane; notice = "" }, Stay) in
+    let move motion = (move ~ctx ~lists ~width_of geometry t motion, Stay) in
     match input with
-    | `Key (`ASCII 'j', []) | `Key (`Arrow `Down, _) ->
-        (move_next ~ctx ~lists ~width_of geometry t, Stay)
-    | `Key (`ASCII 'k', []) | `Key (`Arrow `Up, _) -> (move_previous ~ctx ~width_of geometry t, Stay)
-    | `Key (`Page `Down, _) -> (move_page_down ~ctx ~lists ~width_of geometry t, Stay)
-    | `Key (`Page `Up, _) -> (move_page_up ~ctx ~width_of geometry t, Stay)
-    | `Key (`Home, _) -> (move_home ~ctx t, Stay)
-    | `Key (`End, _) -> (move_end ~ctx ~lists ~width_of geometry t, Stay)
+    | `Key (`ASCII 'j', []) | `Key (`Arrow `Down, _) -> move `Down
+    | `Key (`ASCII 'k', []) | `Key (`Arrow `Up, _) -> move `Up
+    | `Key (`Page `Down, _) -> move `Page_down
+    | `Key (`Page `Up, _) -> move `Page_up
+    | `Key (`Home, _) -> move `Home
+    | `Key (`End, _) -> move `End
     | `Key (`ASCII 'h', []) | `Key (`Arrow `Left, _) -> focus (previous_pane t.pane)
     | `Key (`ASCII 'l', []) | `Key (`Arrow `Right, _) -> focus (next_pane t.pane)
     | `Key (`Tab, mods) ->
@@ -771,13 +613,16 @@ let day_header ~width_of ~width (group : group) =
 (* Keep the same columns and row density, but give the eye an anchor at the
    amount. The date is context; bold belongs to the exact value, not the whole
    description. A value that does not fit still sends the reader to Details. *)
+let amount_cell ~width_of amount_width amount =
+  ( O.Heading,
+    O.pad_left ~width_of amount_width
+      (if width_of amount <= amount_width then amount else "see details") )
+
 let table_row ~width_of width amount_width date desc amount =
   [
     (O.Chrome, O.pad ~width_of 10 date ^ "  ");
     (O.Plain, O.pad ~width_of (max 0 (width - 10 - amount_width - 4)) desc ^ "  ");
-    ( O.Heading,
-      O.pad_left ~width_of amount_width
-        (if width_of amount <= amount_width then amount else "see details") );
+    amount_cell ~width_of amount_width amount;
   ]
 
 (* Under a day group the date is in the header, so only the description and the
@@ -785,9 +630,7 @@ let table_row ~width_of width amount_width date desc amount =
 let grouped_row ~width_of width amount_width desc amount =
   [
     (O.Plain, "  " ^ O.pad ~width_of (max 0 (width - amount_width - 4)) desc ^ "  ");
-    ( O.Heading,
-      O.pad_left ~width_of amount_width
-        (if width_of amount <= amount_width then amount else "see details") );
+    amount_cell ~width_of amount_width amount;
   ]
 
 (* The list rows: a header per day (under a date order) and one row per entry.
@@ -815,11 +658,9 @@ let display_rows ~book ~width_of ~row_width ~amount_width ~show_days ~groups ~re
     incr row_count
   in
   let entry_text (e : B.entry) =
-    let amount = amount_summary book e in
-    let desc = description e in
-    let amount_text = if width_of amount <= amount_width then amount else "see details" in
-    if show_days then grouped_row ~width_of row_width amount_width desc amount_text
-    else table_row ~width_of row_width amount_width e.day desc amount_text
+    let amount = amount_summary book e and desc = description e in
+    if show_days then grouped_row ~width_of row_width amount_width desc amount
+    else table_row ~width_of row_width amount_width e.day desc amount
   in
   if pane = Loci then begin
     add_entry (lazy [ (O.Plain, "[All loci]") ]);
@@ -910,7 +751,7 @@ let list_panel ~book ~width_of t ~records ~groups ~loci pane (width, height) tit
   let start =
     visible_start ~rows ~top:(pane_top t pane) (selected_display, header_display, display_count)
   in
-  let visible = List.filteri (fun i _ -> i >= start && i < start + rows) display in
+  let visible = Panel.shown ~start ~capacity:rows display in
   let active = pane = t.pane in
   let content =
     List.init rows (fun row ->
@@ -947,7 +788,7 @@ let handle ~ctx ~dimensions ~width_of t input =
   let next, command = handle_key ~ctx ~lists ~dimensions ~width_of t input in
   if { next with notice = t.notice } = t then (next, command)
   else
-    let g = terminal_geometry dimensions in
+    let g = panel_geometry dimensions in
     let l = lists next in
     let resolved = clamp_to ~ctx l next in
     let top pane =
@@ -964,16 +805,11 @@ let detail_panel ~book ~width_of (width, height) t ~entry =
   let lines = detail_raw_lines ~book ~width_of ~width:(max 1 (width - 2)) entry in
   let max_scroll = max 0 (List.length lines - capacity) in
   let scroll = min t.detail_scroll max_scroll in
-  let visible = List.filteri (fun i _ -> i >= scroll && i < scroll + capacity) lines in
+  let visible = Panel.shown ~start:scroll ~capacity lines in
   let has_more = scroll < max_scroll and can_scroll_up = scroll > 0 in
   let bottom =
     if focused then
-      let indicator =
-        if has_more && can_scroll_up then "▲▼"
-        else if has_more then "▼"
-        else if can_scroll_up then "▲"
-        else ""
-      in
+      let indicator = (if can_scroll_up then "▲" else "") ^ if has_more then "▼" else "" in
       Some
         (if indicator = "" then "[j/k] scroll  [Esc] back"
          else Printf.sprintf "[j/k] scroll %s  [Esc] back" indicator)
@@ -994,7 +830,7 @@ let search_line ~width ~width_of t =
   else (O.Chrome, O.clip_text ~width_of width (" Search: /" ^ t.search_query))
 
 (* The window's EXPENSE total per Measure, for the screen's title line. *)
-let window_total ~ctx = shown_total ~ctx (scan_window ~book:ctx.book ~window:ctx.scope.window)
+let window_total ~ctx = expense_total ctx.book (scan_window ~book:ctx.book ~window:ctx.scope.window)
 
 (* The period bar: every period with the current one bracketed, the window and
    its EXPENSE total. The amount is never cut: a narrower bar drops the other
@@ -1042,7 +878,8 @@ let period_bar ~width_of ~width ~total t (window : window) =
 
 let screen ~ctx ~total ~draft_retained ~dimensions ~width_of t =
   let g = panel_geometry dimensions in
-  let loci, locus, records, groups, t = resolve ~ctx t in
+  let ({ loci; locus; records; groups; _ } as l) = listing ~ctx t in
+  let t = clamp_to ~ctx l t in
   (* The frame and selection marker already carry focus. Keep titles for the
      pane's subject, count and one human-readable ordering, not a second legend. *)
   let order_text =
@@ -1074,7 +911,7 @@ let screen ~ctx ~total ~draft_retained ~dimensions ~width_of t =
   let title = period_bar ~width_of ~width:g.writable ~total t ctx.scope.window in
   let context =
     if g.context_rows = 1 && searching then [ context_line ]
-    else List.filteri (fun i _ -> i < g.context_rows) [ title; context_line ]
+    else List.take g.context_rows [ title; context_line ]
   in
   let list pane width title =
     list_panel ~book:ctx.book ~width_of t ~records ~groups ~loci pane
@@ -1156,7 +993,7 @@ let cursor_position ~dimensions ~width_of t =
   | _ -> None
 
 let detail_window ~ctx ~dimensions ~width_of t =
-  let g = terminal_geometry dimensions in
+  let g = panel_geometry dimensions in
   let last = detail_scroll_limit ~ctx ~width_of g t in
   {
     Panel.capacity = max 0 (snd (detail_bounds g t.pane) - 2);

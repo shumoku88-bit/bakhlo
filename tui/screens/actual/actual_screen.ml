@@ -26,63 +26,41 @@ let book_changed ~before ~after t =
   in
   ({ workspace; picker = None }, notice)
 
-(* The period window: the reports' own configured boundary presets for Cycle and
-   Month, one day for Today and the whole ledger for All. *)
-let window_label period ~start_day ~end_exclusive =
-  Picker.label period { Picker.start_day; end_exclusive }
-
 let anchor (env : Screen.env) ws = Option.value (Act.focus_day ws) ~default:env.today
+let all_time = { Act.start_day = "0001-01-01"; end_exclusive = "9999-12-31"; label = "All time" }
 
+(* The period window: the reports' own configured boundary presets for Cycle, Month
+   and Year, one day for Today and the whole ledger for All. *)
 let raw_window (env : Screen.env) ws =
-  let today = anchor env ws in
-  let offset = Act.period_offset ws in
-  let period = Act.period ws in
+  let ( let* ) = Result.bind in
+  let today = anchor env ws and offset = Act.period_offset ws and period = Act.period ws in
+  let window start_day end_exclusive =
+    {
+      Act.start_day;
+      end_exclusive;
+      label = Picker.label period { Picker.start_day; end_exclusive };
+    }
+  in
   match period with
-  | Act.All ->
-      Ok
-        {
-          Act.start_day = "0001-01-01";
-          end_exclusive = "9999-12-31";
-          label = window_label period ~start_day:"0001-01-01" ~end_exclusive:"9999-12-31";
-        }
-  | Act.Today -> (
-      match Day.shift_days today offset with
-      | Error why -> Error why
-      | Ok day -> (
-          match Day.shift_days day 1 with
-          | Error why -> Error why
-          | Ok next ->
-              Ok
-                {
-                  Act.start_day = day;
-                  end_exclusive = next;
-                  label = window_label period ~start_day:day ~end_exclusive:next;
-                }))
-  | Act.Cycle | Act.Month | Act.Year -> (
+  | Act.All -> Ok all_time
+  | Act.Today ->
+      let* day = Day.shift_days today offset in
+      let* next = Day.shift_days day 1 in
+      Ok (window day next)
+  | Act.Cycle | Act.Month | Act.Year ->
       let preset =
         match period with Act.Cycle -> Pw.Cycle | Act.Month -> Pw.Month | _ -> Pw.Year
       in
-      match
-        Result.bind (env.config Pw.boundary_file) (fun boundary_presets_text ->
-            Pw.resolve ~today ~preset ~offset ~boundary_presets_text)
-      with
-      | Ok p ->
-          Ok
-            {
-              Act.start_day = p.start_day;
-              end_exclusive = p.end_exclusive;
-              label = window_label period ~start_day:p.start_day ~end_exclusive:p.end_exclusive;
-            }
-      | Error why -> Error why)
+      let* boundary_presets_text = env.config Pw.boundary_file in
+      let* p = Pw.resolve ~today ~preset ~offset ~boundary_presets_text in
+      Ok (window p.start_day p.end_exclusive)
 
 (* A window that cannot be resolved keeps the list working: the whole ledger,
    with a notice that names the reason. *)
 let window (env : Screen.env) ws =
   match raw_window env ws with
   | Ok window -> (window, None)
-  | Error why ->
-      ( { Act.start_day = "0001-01-01"; end_exclusive = "9999-12-31"; label = "All time" },
-        Some (why ^ " Showing all entries.") )
+  | Error why -> (all_time, Some (why ^ " Showing all entries."))
 
 let scope_of (env : Screen.env) ws window =
   { Act.window; today = env.today; focus_day = anchor env ws; measure = env.measure }
@@ -102,30 +80,31 @@ let action (env : Screen.env) ws action =
           Option.map (fun e -> Screen.Entry e) (Act.selected_entry ~ctx:(context_of env ws) ws);
       } )
 
+(* The workspace opened on [candidate]'s window, or why that window cannot open. *)
+let opened env candidate =
+  Result.map
+    (fun window -> Act.set_scope (scope_of env candidate window) candidate)
+    (raw_window env candidate)
+
+let moved ws = function
+  | Ok next -> (next, Screen.Message "")
+  | Error why -> (ws, Screen.Message why)
+
 (* The previous or next window of the same period. A window outside the
    configured presets is refused; the current window stays. *)
 let move_window (env : Screen.env) ws delta =
   if Act.period ws = Act.All then (ws, Screen.Message "All time has no window to move.")
-  else
-    let candidate = Act.set_period_offset (Act.period_offset ws + delta) ws in
-    match raw_window env candidate with
-    | Ok window -> (Act.set_scope (scope_of env candidate window) candidate, Screen.Message "")
-    | Error why -> (ws, Screen.Message why)
+  else moved ws (opened env (Act.set_period_offset (Act.period_offset ws + delta) ws))
 
 (* The same period one year earlier or later: the window containing the current
    window's first day moved by a year. *)
 let move_year (env : Screen.env) ws delta =
-  match raw_window env ws with
-  | _ when Act.period ws = Act.All -> (ws, Screen.Message "All time has no year to move.")
-  | Error why -> (ws, Screen.Message why)
-  | Ok window -> (
-      match Day.shift_years window.Act.start_day delta with
-      | Error why -> (ws, Screen.Message why)
-      | Ok day -> (
-          let candidate = Act.set_focus_day day ws in
-          match raw_window env candidate with
-          | Ok window -> (Act.set_scope (scope_of env candidate window) candidate, Screen.Message "")
-          | Error why -> (ws, Screen.Message why)))
+  if Act.period ws = Act.All then (ws, Screen.Message "All time has no year to move.")
+  else
+    moved ws
+      (Result.bind (raw_window env ws) (fun window ->
+           Result.bind (Day.shift_years window.Act.start_day delta) (fun day ->
+               opened env (Act.set_focus_day day ws))))
 
 (* The day the picker starts from: today inside the current window, else the
    window's last day; today for All or a window that cannot be resolved. *)
@@ -173,10 +152,8 @@ let choose (env : Screen.env) t picker row =
     if period = Act.All then Act.set_period Act.All ws
     else Act.set_window period ~focus_day:(Picker.reference ~today:env.today row) ws
   in
-  match raw_window env candidate with
-  | Ok window ->
-      ( { workspace = Act.set_scope (scope_of env candidate window) candidate; picker = None },
-        Screen.Message "" )
+  match opened env candidate with
+  | Ok workspace -> ({ workspace; picker = None }, Screen.Message "")
   | Error why -> ({ t with picker = Some picker }, Screen.Message why)
 
 let picker_input (env : Screen.env) (geometry : Screen.geometry) t picker input =
@@ -191,19 +168,22 @@ let picker_input (env : Screen.env) (geometry : Screen.geometry) t picker input 
   | Picker.Choose row -> choose env t picker row
 
 let workspace_input (env : Screen.env) (geometry : Screen.geometry) ws input =
-  let typing = Act.search_editing ws in
   let ctx = context_of env ws in
+  (* While the search line is open every key is typed into it. *)
+  let shortcut =
+    match input with `Key (`ASCII c, []) when not (Act.search_editing ws) -> Some c | _ -> None
+  in
   let next, request =
-    match input with
-    | `Key (`ASCII ' ', []) when not typing -> (ws, Screen.Commands)
-    | `Key (`ASCII ('c' | 'C' | 'e' | 'E'), []) when not typing -> action env ws Screen.Edit
-    | `Key (`ASCII ('x' | 'X'), []) when not typing -> action env ws Screen.Reverse
-    | `Key (`ASCII ('d' | 'D'), []) when not typing -> action env ws Screen.Correct_date
-    | `Key (`ASCII ('m' | 'M'), []) when not typing -> action env ws Screen.Classify_merchant
-    | `Key (`ASCII '[', []) when not typing -> move_window env ws (-1)
-    | `Key (`ASCII ']', []) when not typing -> move_window env ws 1
-    | `Key (`ASCII '{', []) when not typing -> move_year env ws (-1)
-    | `Key (`ASCII '}', []) when not typing -> move_year env ws 1
+    match shortcut with
+    | Some ' ' -> (ws, Screen.Commands)
+    | Some ('c' | 'C' | 'e' | 'E') -> action env ws Screen.Edit
+    | Some ('x' | 'X') -> action env ws Screen.Reverse
+    | Some ('d' | 'D') -> action env ws Screen.Correct_date
+    | Some ('m' | 'M') -> action env ws Screen.Classify_merchant
+    | Some '[' -> move_window env ws (-1)
+    | Some ']' -> move_window env ws 1
+    | Some '{' -> move_year env ws (-1)
+    | Some '}' -> move_year env ws 1
     | _ -> (
         let next, command =
           Act.handle ~ctx ~dimensions:geometry.content ~width_of:geometry.width_of ws input
