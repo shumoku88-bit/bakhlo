@@ -38,9 +38,8 @@ let say ~book ~measure ?(field = "Amount") ?(signed = false) why =
     | ("unknown-measure" | "measure-scale-not-supplied"), _ | _, None ->
         "the book has no Measure " ^ measure
     | "empty-amount", _ -> "enter an amount"
-    | ("invalid-amount" | "invalid-integer"), _ when signed -> "write digits like 12,345 or -500"
-    | ("invalid-amount" | "invalid-integer"), _ ->
-        "write digits like 1,200 or 12.50, or arithmetic like (500+300)/2"
+    | "invalid-amount", _ when signed -> "write digits like 12,345 or -500"
+    | "invalid-amount", _ -> "write digits like 1,200 or 12.50, or arithmetic like (500+300)/2"
     | "non-positive-amount", _ -> "must be more than zero"
     | "amount-precision", Some 0 -> measure ^ " takes no decimal places"
     | "amount-precision", Some scale ->

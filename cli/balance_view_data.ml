@@ -31,6 +31,4 @@ let of_string text =
   in
   parse [] lines
 
-let to_string t =
-  let lines = List.map (fun c -> Printf.sprintf "%s\t%s" c.locus c.measure) t in
-  String.concat "\n" lines ^ if lines = [] then "" else "\n"
+let to_string t = String.concat "" (List.map (fun c -> c.locus ^ "\t" ^ c.measure ^ "\n") t)

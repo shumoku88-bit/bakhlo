@@ -1,4 +1,4 @@
-(** balance_view_data.mli - Balance view configuration (balance-view.tsv) *)
+(** Which balances the household looks at, in order: balance-view.tsv. *)
 
 type coordinate = { locus : string; measure : string }
 type t = coordinate list

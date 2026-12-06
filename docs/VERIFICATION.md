@@ -11,6 +11,23 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish the small cli/ files (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); `config` (file I/O) and
+  `amount_refusal` are covered there (the bk command checks and the amount refusal
+  examples). `draft` only lost two identity helpers.
+- A throwaway program compared the old and new `Balance_view_data` (`of_string`,
+  `to_string`), `Book_display.month_name` and `Attention_data.summarize` and `badge` on
+  200,000 random inputs each: 1,038,443 answers, 0 differences. Letting a space into a
+  balance-view word gave 4,652 differences.
+- Timing, medians of 11 (old against new): `month_name` on four inputs 126 against 46 ns;
+  `summarize` on 50 items 1,150 against 1,169, 1,135 against 1,151, 1,131 against 1,160
+  ns; `Balance_view_data.to_string` on 10 lines 1,074 against 852 ns. Two forms tried on
+  the way were slower and not kept: `month_name` as a lookup in a list of pairs (602 ns)
+  and `summarize` as three counts (1,509 ns). A `filter_map` `of_string` came out 5%
+  slower in three runs (1,284 against 1,347 ns); the old one stays.
+- CI for `59313d1` passed.
+
 ## Finish store/book_file.ml (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0), `book_file_tests` and the

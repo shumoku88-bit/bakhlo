@@ -1,3 +1,5 @@
+(* Attention as the book holds it: items to look into, each closed once (resolved
+   or dropped), and how they are shown. An item is open until its close. *)
 module Day = Bakhlo_household.Day
 module T = Bakhlo_book_txt.Book_txt
 
@@ -27,21 +29,14 @@ let due_label = function
 type summary = { open_count : int; overdue_count : int; due_today_count : int }
 
 let summarize ~today t =
-  let items = open_items t in
-  List.fold_left
-    (fun acc (item : item) ->
-      let is_overdue, is_today =
-        match item.due with
-        | Due_on d -> (d < today, d = today)
-        | No_due_date | Due_undetermined -> (false, false)
-      in
-      {
-        open_count = acc.open_count + 1;
-        overdue_count = (acc.overdue_count + if is_overdue then 1 else 0);
-        due_today_count = (acc.due_today_count + if is_today then 1 else 0);
-      })
-    { open_count = 0; overdue_count = 0; due_today_count = 0 }
-    items
+  let add s (item : item) =
+    let s = { s with open_count = s.open_count + 1 } in
+    match item.due with
+    | Due_on d when d < today -> { s with overdue_count = s.overdue_count + 1 }
+    | Due_on d when d = today -> { s with due_today_count = s.due_today_count + 1 }
+    | _ -> s
+  in
+  List.fold_left add { open_count = 0; overdue_count = 0; due_today_count = 0 } (open_items t)
 
 let badge ?(width = 80) s =
   if s.open_count = 0 then ""
@@ -64,8 +59,7 @@ let add_item t ~id ~context ~due =
   else if
     match due with Due_on day -> not (valid_date day) | No_due_date | Due_undetermined -> false
   then Error "Invalid Attention due date."
-  else if List.exists (fun (item : item) -> item.id = id) t.items then
-    Error (Printf.sprintf "Attention ID '%s' already exists." id)
+  else if find_item t id <> None then Error (Printf.sprintf "Attention ID '%s' already exists." id)
   else if String.trim context = "" then Error "Attention context cannot be empty."
   else
     let item = { id; context; due } in
