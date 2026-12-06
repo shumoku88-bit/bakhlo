@@ -11,6 +11,15 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Settlements list cut by display width (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- New scenario check `settlement-long-description-cut-by-width` and
+  `settlement-rows-stay-utf-8`: a 26-cell Japanese description is drawn as its first 20
+  cells and "…", and every drawn row is valid UTF-8. With the old byte cut (19 bytes and
+  "...") the first check fails.
+- CI for `70750f9` passed.
+
 ## Finish tui/screens/settlements (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

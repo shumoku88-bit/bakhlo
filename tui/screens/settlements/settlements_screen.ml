@@ -243,8 +243,9 @@ let paint (env : Screen.env) (geometry : Screen.geometry) t =
     let desc = match r.label with Some l -> l | None -> r.id in
     let rem = Stl.outstanding r in
     let status = if Z.equal rem Z.zero then "done" else "" in
-    let trunc_desc = if String.length desc > 22 then String.sub desc 0 19 ^ "..." else desc in
-    Printf.sprintf "%-22s  %10s %-4s %s" trunc_desc (amount env r.measure rem) r.measure status
+    (* The description fills 22 cells, cut with "…" like every list, so the amounts line up. *)
+    Printf.sprintf "%s  %10s %-4s %s" (O.pad ~width_of 22 desc) (amount env r.measure rem) r.measure
+      status
   in
   let left_rows =
     match env.settlements with

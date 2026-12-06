@@ -52,8 +52,34 @@ let decimal_measure_checks ~width_of ~directory =
       require (settlement_rows settled = []) "decimal-prefilled-amount-settles-the-commitment"
   | None -> failwith "expected modal form for action settlement"
 
+(* A long description is cut by display width, between characters: 26 cells of
+   Japanese keep their first 20 and end in "…", and every row stays UTF-8. *)
+let wide_description_checks ~width_of ~directory =
+  let dir = directory ^ "/settlement-wide" in
+  Unix.mkdir dir 0o700;
+  let path = dir ^ "/book.txt" in
+  F.create_copy ~source:example_book ~target:path;
+  let screen = C.open_route (C.initial ~config_home:dir (F.load path)) W.Settlements in
+  let adding = key ~width_of screen (`ASCII 'n') in
+  let added =
+    match visible_form adding with
+    | Some f ->
+        let f = Ui_form.set_text f "label" "懇親会立替の精算をまとめて" in
+        let f = Ui_form.set_text f "amount" "5000" in
+        key ~width_of (with_visible_form adding (Ui_form.set_focused f 5)) `Enter
+    | None -> failwith "expected modal form for add settlement"
+  in
+  let rows = R.screen ~width_of (120, 30) added in
+  require
+    (List.exists (fun (_, text) -> Base.String.is_substring text ~substring:"懇親会立替の精算をま…") rows)
+    "settlement-long-description-cut-by-width";
+  require
+    (List.for_all (fun (_, text) -> String.is_valid_utf_8 text) rows)
+    "settlement-rows-stay-utf-8"
+
 let run ~width_of ~directory ~path (exch_done : C.state) =
   decimal_measure_checks ~width_of ~directory;
+  wide_description_checks ~width_of ~directory;
   (* Settlements (UI-27, UI-28) test suite *)
   let contains rows needle =
     List.exists (fun (_, text) -> Base.String.is_substring text ~substring:needle) rows
