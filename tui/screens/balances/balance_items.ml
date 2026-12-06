@@ -1,5 +1,4 @@
 module B = Bakhlo_household.Book
-module A = Draft
 open Book_display
 open Locus_roles
 
@@ -10,6 +9,13 @@ let is_balance_sheet_role = function
   | Income | Expense -> false
 
 let is_net_worth_role = function Asset | Liability -> true | Equity | Income | Expense -> false
+
+(* A signed amount, grouped: "+1,200" (a negative amount keeps its own "-"). *)
+let plus_money book measure n = (if Z.sign n > 0 then "+" else "") ^ format_money book measure n
+
+(* The same exact and ungrouped, with its Measure: "+1200 jpy". *)
+let plus_exact book measure n =
+  (if Z.sign n > 0 then "+" else "") ^ B.format book measure n ^ " " ^ measure
 
 type balance_item =
   | Header_row of string
@@ -34,7 +40,7 @@ let compute_represented_coordinates book =
     v.txs
   @ v.zero_origins @ List.map fst v.openings
   @ List.concat_map (fun (a : Bakhlo_book_txt.Book_txt.anchor) -> List.map fst a.asserts) v.anchors
-  |> List.sort_uniq compare |> List.filter_map coordinate |> List.sort_uniq compare
+  |> List.sort_uniq compare |> List.filter_map coordinate
 
 let represented_coordinates book =
   let txt = B.txt book in
@@ -89,7 +95,7 @@ let role_balance_items ~book ~roles =
       (fun acc (_, _, _, value) -> match value with Exact n -> Z.add acc n | _ -> acc)
       Z.zero
   in
-  let amount measure n = (if Z.sign n > 0 then "+" else "") ^ format_money book measure n in
+  let amount = plus_money book in
   let signed measure n = amount measure n ^ " " ^ measure in
   let token_pad = Ui_render.pad ~width_of:String.length 28 in
   let role_name (_, _, role, _) =
@@ -121,6 +127,7 @@ let role_balance_items ~book ~roles =
       if items = [] then [] else Header_row title :: List.map account items
     in
     let worth = sum (List.filter (fun r -> exact r && has_role is_net_worth_role r) here) in
+    let worth_known = (not worth_blocked) && gaps_here = [] in
     [ Header_row ("Measure: " ^ m); Header_row "Balance Sheet-shaped supported rows" ]
     @ section Asset @ [ Blank_row ] @ section Liability @ [ Blank_row ] @ section Equity
     @ [
@@ -131,10 +138,9 @@ let role_balance_items ~book ~roles =
     @ listed "Coordinates whose AccountingRole is unresolved:" gaps_here
     @ [
         Blank_row;
-        Net_worth_row
-          { measure = m; known_subtotal = worth; complete = (not worth_blocked) && gaps_here = [] };
+        Net_worth_row { measure = m; known_subtotal = worth; complete = worth_known };
         Header_row
-          (if (not worth_blocked) && gaps_here = [] then "Qualified Net Worth: " ^ signed m worth
+          (if worth_known then "Qualified Net Worth: " ^ signed m worth
            else "Qualified Net Worth: UNKNOWN");
         Header_row
           "Net Worth uses raw Asset + Liability quantity, exactly as the qualified projection \
@@ -260,8 +266,7 @@ let balance_item_line ?(width_of = String.length) ?(width = max_int) ~book item 
       in
       let full_val =
         match value with
-        | Exact n ->
-            (if Z.sign n > 0 then "+" else "") ^ format_money book measure n ^ " " ^ measure
+        | Exact n -> plus_money book measure n ^ " " ^ measure
         | Unsupported -> "? unsupported " ^ measure
       in
       (* Narrow fallback names the preserved state; exact digits are never truncated. *)
@@ -279,19 +284,11 @@ let balance_item_line ?(width_of = String.length) ?(width = max_int) ~book item 
         let name_room = min 22 (room - 4 - width_of val_str) in
         if name_room >= 1 then "  " ^ Ui_render.pad ~width_of name_room name ^ "  " ^ val_str
         else Ui_render.clip_text ~width_of room val_str
-  | Subtotal_row { role = _; measure; subtotal } ->
-      let sign_str = if Z.sign subtotal > 0 then "+" else "" in
-      Printf.sprintf "  Known subtotal: %s%s %s" sign_str (B.format book measure subtotal) measure
+  | Subtotal_row { measure; subtotal; _ } -> "  Known subtotal: " ^ plus_exact book measure subtotal
   | Balance_sheet_status { complete; _ } ->
       if complete then "Balance Sheet support: COMPLETE" else "Balance Sheet support: INCOMPLETE"
-  | Net_worth_row { measure; known_subtotal; complete = _ } ->
-      let sign_str = if Z.sign known_subtotal > 0 then "+" else "" in
-      let subtotal_str =
-        Printf.sprintf "Known Net Worth subtotal: %s%s %s" sign_str
-          (B.format book measure known_subtotal)
-          measure
-      in
-      subtotal_str
+  | Net_worth_row { measure; known_subtotal; _ } ->
+      "Known Net Worth subtotal: " ^ plus_exact book measure known_subtotal
 
 let balance_item_detail ~book item =
   match item with
@@ -339,11 +336,10 @@ let balance_item_detail ~book item =
         "  v: Toggle Accounting / Current view";
       ]
   | Subtotal_row { role; measure; subtotal } ->
-      let sign_str = if Z.sign subtotal > 0 then "+" else "" in
       [
         role_label role ^ " Subtotal";
         "";
-        Printf.sprintf "Known exact sum: %s%s %s" sign_str (B.format book measure subtotal) measure;
+        "Known exact sum: " ^ plus_exact book measure subtotal;
         "";
         tr "Subtotals sum only exact quantities from supported rows.";
         tr "Unsupported rows are not substituted with zero.";
@@ -364,18 +360,12 @@ let balance_item_detail ~book item =
               roles.");
       ]
   | Net_worth_row { measure; known_subtotal; complete } ->
-      let sign_str = if Z.sign known_subtotal > 0 then "+" else "" in
+      let known = plus_exact book measure known_subtotal in
       [
         "Net Worth (" ^ measure ^ ")";
         "";
-        Printf.sprintf "Known Subtotal: %s%s %s" sign_str
-          (B.format book measure known_subtotal)
-          measure;
-        ("Qualified: "
-        ^
-        if complete then
-          Printf.sprintf "%s%s %s" sign_str (B.format book measure known_subtotal) measure
-        else "UNKNOWN");
+        "Known Subtotal: " ^ known;
+        ("Qualified: " ^ if complete then known else "UNKNOWN");
         "";
         tr "Net Worth = Asset + Liability quantities (raw signed sum).";
         tr "Qualified Net Worth is proven only when all stock roles are complete.";

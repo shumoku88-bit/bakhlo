@@ -52,20 +52,7 @@ let with_form form t =
   in
   { t with editor }
 
-let admitted_loci book =
-  match B.approved_loci book with
-  | Some loci when loci <> [] -> loci
-  | _ ->
-      let from_entries =
-        List.concat_map
-          (fun (e : B.entry) -> List.map (fun (p : B.posting) -> p.B.locus) e.effects)
-          (B.entries book)
-      in
-      let from_plans =
-        List.concat_map (fun (p : B.plan) -> List.map fst p.changes) (B.plans book)
-      in
-      List.sort_uniq String.compare (from_entries @ from_plans)
-
+let admitted_loci = Book_display.admitted_loci
 let selected_locus (env : Screen.env) t = List.nth_opt (admitted_loci env.book) t.selected
 
 (* A role is an initial assignment and is never replaced. Unlike LOAM a used Locus

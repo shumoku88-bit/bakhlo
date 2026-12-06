@@ -11,23 +11,6 @@ module BalView = Balance_view_data
 type mode = [ `Current | `Accounting ]
 type pane = [ `List | `Detail ]
 
-type overlay_frame = Ui_overlay.frame = {
-  origin_x : int;
-  origin_y : int;
-  pane_width : int;
-  pane_height : int;
-  rows : (O.style * string) list;
-  cursor : (int * int) option;
-}
-
-type command =
-  | Stay
-  | Back_to_home
-  | Open_commands
-  | Cycle_measure of [ `Next | `Prev ]
-  | Observe of { locus : string; measure : string; amount : Z.t option }
-  | Save_balance_view of { expected : string option; content : string }
-
 type picker_state = {
   candidates : string list;
   chosen : string list;
@@ -109,52 +92,31 @@ let layout ~content:(width, height) ~screen_height ~detail =
     detail_only;
   }
 
-let admitted_loci book =
-  match B.approved_loci book with
-  | Some loci when loci <> [] -> loci
-  | _ ->
-      let from_entries =
-        List.concat_map
-          (fun (e : B.entry) -> List.map (fun (p : B.posting) -> p.B.locus) e.effects)
-          (B.entries book)
-      in
-      let from_plans =
-        List.concat_map (fun (p : B.plan) -> List.map fst p.changes) (B.plans book)
-      in
-      List.sort_uniq String.compare (from_entries @ from_plans)
+let balance_view_file = "balance-view.tsv"
+let view_text (env : Screen.env) = env.config balance_view_file
 
+(* The chosen coordinates in balance-view.tsv; [None] when the file is missing. *)
 let balance_view_coords balance_view_text =
-  match balance_view_text with
-  | Error why -> Error why
-  | Ok None -> Ok None
-  | Ok (Some text) -> (
-      match BalView.of_string text with
-      | Ok coords ->
-          Ok (Some (List.map (fun (c : BalView.coordinate) -> (c.locus, c.measure)) coords))
-      | Error why -> Error why)
+  Result.bind balance_view_text (function
+    | None -> Ok None
+    | Some text ->
+        let pair (c : BalView.coordinate) = (c.locus, c.measure) in
+        Result.map (fun coords -> Some (List.map pair coords)) (BalView.of_string text))
 
 let current_items ~book ~balance_view_text =
   match balance_view_coords balance_view_text with
   | Ok coords -> Balance_items.current_balance_items ~book ~coords
   | Error why -> [ Balance_items.Header_row ("Balance view unavailable: " ^ why) ]
 
-let items ~book ~measure:_ ~roles ~balance_view_text t =
+let items (env : Screen.env) t =
   match t.mode with
-  | `Accounting -> Balance_items.role_balance_items ~book ~roles
-  | `Current -> current_items ~book ~balance_view_text
+  | `Accounting -> Balance_items.role_balance_items ~book:env.book ~roles:env.accounting_roles
+  | `Current -> current_items ~book:env.book ~balance_view_text:(view_text env)
 
-let selected_coordinate ~book ~measure ~roles ~balance_view_text t =
-  let all_items = items ~book ~measure ~roles ~balance_view_text t in
-  match List.nth_opt all_items t.selected with
-  | Some (Balance_items.Account_row { locus; measure; _ }) -> Some (locus, measure)
-  | _ -> None
-
-let selected_account ~book ~measure ~roles ~balance_view_text t =
-  let all_items = items ~book ~measure ~roles ~balance_view_text t in
-  match List.nth_opt all_items t.selected with
-  | Some (Balance_items.Account_row { locus; measure; value; _ }) ->
-      let amount = match value with Book_display.Exact n -> Some n | _ -> None in
-      Some (locus, measure, amount)
+(* The coordinate on the selected row, when it is an account. *)
+let selected_account env t =
+  match List.nth_opt (items env t) t.selected with
+  | Some (Balance_items.Account_row { locus; measure; value; _ }) -> Some (locus, measure, value)
   | _ -> None
 
 let balance_lines ?(width_of = String.length) ?(width = max_int) ~book items_list =
@@ -334,7 +296,7 @@ let current_print_lines ~book items_list =
       | item -> Balance_items.balance_item_line ~book item)
     items_list
 
-let balance_print_fits rows =
+let print_fits rows =
   let rec fits bytes = function
     | [] -> true
     | row :: rest ->
@@ -343,7 +305,8 @@ let balance_print_fits rows =
   in
   List.length rows <= 200 && fits 0 rows
 
-let balance_print_preview ~book ~measure ~roles ~balance_view_text t =
+let print_preview_form (env : Screen.env) t =
+  let book = env.book in
   let refused summary =
     Form.create ~id:"balance_print_refused" ~title:(Ui_text.tr "Print Refused") ~summary
       ~fields:[ Form.action_buttons ~confirm:(Ui_text.tr "OK") ~cancel:(Ui_text.tr "Close") () ]
@@ -353,7 +316,7 @@ let balance_print_preview ~book ~measure ~roles ~balance_view_text t =
     match t.mode with
     | `Accounting -> None
     | `Current -> (
-        match balance_view_coords balance_view_text with Error why -> Some why | Ok _ -> None)
+        match balance_view_coords (view_text env) with Error why -> Some why | Ok _ -> None)
   in
   match view_error with
   | Some why ->
@@ -379,7 +342,7 @@ let balance_print_preview ~book ~measure ~roles ~balance_view_text t =
               "";
             ]
       in
-      let items_list = items ~book ~measure ~roles ~balance_view_text t in
+      let items_list = items env t in
       let summary =
         header
         @
@@ -387,7 +350,7 @@ let balance_print_preview ~book ~measure ~roles ~balance_view_text t =
         | `Current -> current_print_lines ~book items_list
         | `Accounting -> balance_lines ~book items_list
       in
-      if not (balance_print_fits summary) then
+      if not (print_fits summary) then
         refused
           [
             Ui_text.tr "Print refused: more than 200 lines or 32768 UTF-8 bytes.";
@@ -415,17 +378,12 @@ let balance_display_review measure chosen =
     ~fields:[ Form.action_buttons ~confirm:"Save" ~cancel:"Edit" () ]
     ()
 
-let print_fits = balance_print_fits
-
 let print_preview_summary t =
   match t.overlay with Print_preview { form; _ } -> Some form.Form.summary | _ -> None
 
-let print_preview_form = balance_print_preview
-
-let detail_viewport ~layout ~width_of ~book ~measure ~roles ~balance_view_text t =
-  let items_list = items ~book ~measure ~roles ~balance_view_text t in
+let detail_window ~layout ~width_of (env : Screen.env) t =
   let wrapped =
-    detail_rows ~width_of ~width:layout.detail_width ~book t items_list |> List.map snd
+    detail_rows ~width_of ~width:layout.detail_width ~book:env.book t (items env t) |> List.map snd
   in
   let view =
     Panel.window
@@ -434,8 +392,10 @@ let detail_viewport ~layout ~width_of ~book ~measure ~roles ~balance_view_text t
   in
   (wrapped, view)
 
-let open_config ~book ~measure ~balance_view_text t =
-  match balance_view_text with
+(* The visible-account picker for the selected Measure, or a notice why it cannot open. *)
+let config_picker (env : Screen.env) t =
+  let measure = env.measure in
+  match view_text env with
   | Error why -> { t with overlay = No_overlay; notice = "Balance setup unavailable: " ^ why }
   | Ok raw -> (
       let previous = match raw with None -> Ok [] | Some text -> BalView.of_string text in
@@ -447,21 +407,17 @@ let open_config ~book ~measure ~balance_view_text t =
               (fun (c : BalView.coordinate) -> if c.measure = measure then Some c.locus else None)
               prev
           in
-          let approved = admitted_loci book in
+          let approved = Book_display.admitted_loci env.book in
           let candidates = old @ List.filter (fun l -> not (List.mem l old)) approved in
           let picker =
             { candidates; chosen = old; cursor = 0; raw_before = raw; previous = prev }
           in
           { t with overlay = Config_picker picker; notice = "" })
 
+let saved_notice = "Visible Balance accounts saved. Unknown values remain '?'."
+
 let notify_saved t =
-  {
-    t with
-    overlay = No_overlay;
-    selected = 0;
-    list_scroll = 0;
-    notice = "Visible Balance accounts saved. Unknown values remain '?'.";
-  }
+  { t with overlay = No_overlay; selected = 0; list_scroll = 0; notice = saved_notice }
 
 let notify_save_failed t why =
   match t.overlay with
@@ -470,19 +426,20 @@ let notify_save_failed t why =
       { t with overlay = Config_review { picker; form = updated_form } }
   | _ -> { t with notice = "Save failed: " ^ why }
 
-let active_form t =
+let form t =
   match t.overlay with
   | Print_preview { form; _ } -> Some form
   | Config_review { form; _ } -> Some form
   | _ -> None
 
-let has_overlay t = match t.overlay with No_overlay -> false | _ -> true
+let modal t = match t.overlay with No_overlay -> false | _ -> true
 
 (* Every Balances overlay is a centred pane at most 64 cells wide. *)
 let overlay_width width = min 64 (max 8 (width - 4))
 
-let overlay ~dimensions:((width, _) as _dimensions) ~body_dimensions:((body_w, body_h) as _body_dim)
-    ~width_of t : overlay_frame option =
+let overlay (geometry : Screen.geometry) t : Ui_overlay.frame option =
+  let width = fst geometry.screen and body_w, body_h = geometry.body in
+  let width_of = geometry.width_of in
   match t.overlay with
   | No_overlay -> None
   | Config_picker picker ->
@@ -501,7 +458,7 @@ let overlay ~dimensions:((width, _) as _dimensions) ~body_dimensions:((body_w, b
       in
       Some
         {
-          origin_x = max 0 ((width - pane_w) / 2);
+          Ui_overlay.origin_x = max 0 ((width - pane_w) / 2);
           origin_y = max 0 ((body_h - pane_h) / 2);
           pane_width = pane_w;
           pane_height = List.length rows;
@@ -527,7 +484,15 @@ let overlay ~dimensions:((width, _) as _dimensions) ~body_dimensions:((body_w, b
         O.cursor_in_rows ~width_of ~width:pane_w rows
         |> Option.map (fun (col, row) -> (origin_x + col, origin_y + row))
       in
-      Some { origin_x; origin_y; pane_width = pane_w; pane_height = List.length rows; rows; cursor }
+      Some
+        {
+          Ui_overlay.origin_x;
+          origin_y;
+          pane_width = pane_w;
+          pane_height = List.length rows;
+          rows;
+          cursor;
+        }
   | Print_preview { form; scroll } ->
       let pane_width = overlay_width body_w in
       let content =
@@ -540,7 +505,7 @@ let overlay ~dimensions:((width, _) as _dimensions) ~body_dimensions:((body_w, b
       in
       Some
         {
-          origin_x = max 0 ((width - pane_width) / 2);
+          Ui_overlay.origin_x = max 0 ((width - pane_width) / 2);
           origin_y = max 0 ((body_h - List.length rows) / 2);
           pane_width;
           pane_height = List.length rows;
@@ -550,8 +515,9 @@ let overlay ~dimensions:((width, _) as _dimensions) ~body_dimensions:((body_w, b
 
 let list_capacity ~heading ~layout = Panel.capacity ~height:layout.list_height ~heading
 
-let handle ~blocked ~book ~measure ~roles ~balance_view_text ~dimensions ~content ~width_of t
-    (input : Ui_input.input) =
+let handle (env : Screen.env) (geometry : Screen.geometry) t (input : Ui_input.input) =
+  let dimensions = geometry.screen and content = geometry.content in
+  let width_of = geometry.width_of and measure = env.measure in
   let layout = layout ~content ~screen_height:(snd dimensions) ~detail:(t.pane = `Detail) in
   match t.overlay with
   | Print_preview { form; scroll } -> (
@@ -565,7 +531,7 @@ let handle ~blocked ~book ~measure ~roles ~balance_view_text ~dimensions ~conten
           ~capacity:(Panel.capacity ~height:pane_height ~heading:false)
           ~count:(List.length content) ~scroll ~selected:None
       in
-      let scroll_to scroll = ({ t with overlay = Print_preview { form; scroll } }, Stay) in
+      let scroll_to scroll = ({ t with overlay = Print_preview { form; scroll } }, Screen.Stay) in
       let scroll_print delta = scroll_to (Panel.move ~last:view.last ~position:view.start delta) in
       match input with
       | `Key (`Home, _) -> scroll_to 0
@@ -574,17 +540,18 @@ let handle ~blocked ~book ~measure ~roles ~balance_view_text ~dimensions ~conten
       | `Key ((`Page `Down | `ASCII 'd'), _) -> scroll_print (max 1 view.capacity)
       | `Key ((`ASCII 'k' | `Arrow `Up), _) -> scroll_print (-1)
       | `Key ((`ASCII 'j' | `Arrow `Down), _) -> scroll_print 1
-      | `Key ((`Escape | `Enter | `ASCII ('q' | 'Q')), _) -> ({ t with overlay = No_overlay }, Stay)
-      | _ -> (t, Stay))
+      | `Key ((`Escape | `Enter | `ASCII ('q' | 'Q')), _) ->
+          ({ t with overlay = No_overlay }, Screen.Stay)
+      | _ -> (t, Screen.Stay))
   | Config_picker picker -> (
       let move delta =
         let next_cursor =
           Panel.move ~last:(List.length picker.candidates - 1) ~position:picker.cursor delta
         in
-        ({ t with overlay = Config_picker { picker with cursor = next_cursor } }, Stay)
+        ({ t with overlay = Config_picker { picker with cursor = next_cursor } }, Screen.Stay)
       in
       match input with
-      | `Key ((`Escape | `ASCII ('q' | 'Q')), []) -> ({ t with overlay = No_overlay }, Stay)
+      | `Key ((`Escape | `ASCII ('q' | 'Q')), []) -> ({ t with overlay = No_overlay }, Screen.Stay)
       | `Key ((`Arrow `Up | `ASCII 'k'), []) -> move (-1)
       | `Key ((`Arrow `Down | `ASCII 'j'), []) -> move 1
       | `Key (`ASCII ' ', []) ->
@@ -593,32 +560,32 @@ let handle ~blocked ~book ~measure ~roles ~balance_view_text ~dimensions ~conten
             if List.mem locus picker.chosen then List.filter (fun x -> x <> locus) picker.chosen
             else picker.chosen @ [ locus ]
           in
-          ({ t with overlay = Config_picker { picker with chosen } }, Stay)
+          ({ t with overlay = Config_picker { picker with chosen } }, Screen.Stay)
       | `Key (`Enter, []) ->
           let chosen_coords = List.map (fun locus -> { BalView.locus; measure }) picker.chosen in
           let form = balance_display_review measure chosen_coords in
-          ({ t with overlay = Config_review { picker; form } }, Stay)
-      | _ -> (t, Stay))
+          ({ t with overlay = Config_review { picker; form } }, Screen.Stay)
+      | _ -> (t, Screen.Stay))
   | Config_review { picker; form } -> (
       match input with
-      | `Key (`ASCII ('e' | 'E'), []) -> ({ t with overlay = Config_picker picker }, Stay)
+      | `Key (`ASCII ('e' | 'E'), []) -> ({ t with overlay = Config_picker picker }, Screen.Stay)
       | `Key (`Tab, mods) when mods = [] || mods = [ `Shift ] -> (
           let direction = if mods = [] then `Right else `Left in
           match Form.handle_input form (`Key (`Arrow direction, [])) with
           | Form.Updated next_form ->
-              ({ t with overlay = Config_review { picker; form = next_form } }, Stay)
-          | _ -> (t, Stay))
+              ({ t with overlay = Config_review { picker; form = next_form } }, Screen.Stay)
+          | _ -> (t, Screen.Stay))
       | _ -> (
           match Form.handle_input form input with
-          | Form.Cancel -> ({ t with overlay = Config_picker picker }, Stay)
+          | Form.Cancel -> ({ t with overlay = Config_picker picker }, Screen.Stay)
           | Form.Updated next_form ->
-              ({ t with overlay = Config_review { picker; form = next_form } }, Stay)
+              ({ t with overlay = Config_review { picker; form = next_form } }, Screen.Stay)
           | Form.Submit submitted ->
-              if blocked then
+              if env.blocked then
                 let updated =
                   Form.set_notice submitted "Writes stopped. Cancel and reload to inspect."
                 in
-                ({ t with overlay = Config_review { picker; form = updated } }, Stay)
+                ({ t with overlay = Config_review { picker; form = updated } }, Screen.Stay)
               else
                 let pane_w = overlay_width (fst dimensions) in
                 let body_h = max 0 (snd dimensions - 3) in
@@ -633,7 +600,7 @@ let handle ~blocked ~book ~measure ~roles ~balance_view_text ~dimensions ~conten
                     Form.set_notice submitted
                       "Enlarge the terminal to review every selected account before saving."
                   in
-                  ({ t with overlay = Config_review { picker; form = updated } }, Stay)
+                  ({ t with overlay = Config_review { picker; form = updated } }, Screen.Stay)
                 else
                   let chosen_coords =
                     List.map (fun locus -> { BalView.locus; measure }) picker.chosen
@@ -644,10 +611,19 @@ let handle ~blocked ~book ~measure ~roles ~balance_view_text ~dimensions ~conten
                       picker.previous
                   in
                   let content = BalView.to_string (other @ chosen_coords) in
-                  (t, Save_balance_view { expected = picker.raw_before; content })))
+                  ( t,
+                    Screen.Save_config
+                      {
+                        file = balance_view_file;
+                        expected = picker.raw_before;
+                        content;
+                        admission = Vocabulary_unchanged;
+                      } )))
   | No_overlay -> (
-      let toggle_pane = ({ t with pane = (if t.pane = `List then `Detail else `List) }, Stay) in
-      let count () = List.length (items ~book ~measure ~roles ~balance_view_text t) in
+      let toggle_pane =
+        ({ t with pane = (if t.pane = `List then `Detail else `List) }, Screen.Stay)
+      in
+      let count () = List.length (items env t) in
       let page = list_capacity ~heading:(t.mode = `Current) ~layout in
       (* The list keeps its painted offset while the selection stays in view. *)
       let select index =
@@ -656,32 +632,30 @@ let handle ~blocked ~book ~measure ~roles ~balance_view_text ~dimensions ~conten
         let view =
           Panel.window ~capacity:page ~count ~scroll:t.list_scroll ~selected:(Some t.selected)
         in
-        ({ t with list_scroll = view.start }, Stay)
+        ({ t with list_scroll = view.start }, Screen.Stay)
       in
       (* One motion key: [detail] scrolls the detail by the painted window, [list] moves
          the selection, clamped to the items. *)
       let move ~detail ~list =
         if t.pane = `Detail then
-          let _, view =
-            detail_viewport ~layout ~width_of ~book ~measure ~roles ~balance_view_text t
-          in
+          let _, view = detail_window ~layout ~width_of env t in
           ( { t with detail_scroll = Panel.move ~last:view.last ~position:view.start (detail view) },
-            Stay )
+            Screen.Stay )
         else select (t.selected + list)
       in
       match input with
       | `Key ((`Escape | `ASCII ('q' | 'Q')), []) ->
-          if t.pane = `Detail then ({ t with pane = `List }, Stay) else (t, Back_to_home)
+          if t.pane = `Detail then ({ t with pane = `List }, Screen.Stay) else (t, Screen.Home)
       | `Key ((`ASCII ('h' | 'l') | `Arrow (`Left | `Right)), []) -> toggle_pane
       | `Key ((`Enter | `ASCII ('i' | 'I')), []) -> toggle_pane
-      | `Key (`ASCII ' ', []) -> (t, Open_commands)
+      | `Key (`ASCII ' ', []) -> (t, Screen.Commands)
       | `Key (`Tab, mods) when mods = [] || mods = [ `Shift ] -> toggle_pane
-      | `Key (`ASCII 'w', []) -> (t, Cycle_measure `Prev)
+      | `Key (`ASCII 'w', []) -> (t, Screen.Cycle_measure `Prev)
       | `Key (`ASCII 'v', []) ->
-          let prev_coord = selected_coordinate ~book ~measure ~roles ~balance_view_text t in
+          let prev_coord = Option.map (fun (l, m, _) -> (l, m)) (selected_account env t) in
           let next_mode = match t.mode with `Accounting -> `Current | `Current -> `Accounting in
           let t_next = { t with mode = next_mode } in
-          let next_items = items ~book ~measure ~roles ~balance_view_text t_next in
+          let next_items = items env t_next in
           let sel =
             match prev_coord with
             | None -> 0
@@ -696,23 +670,28 @@ let handle ~blocked ~book ~measure ~roles ~balance_view_text ~dimensions ~conten
                 | Some idx -> idx
                 | None -> 0)
           in
-          ({ t_next with selected = sel; list_scroll = 0; detail_scroll = 0 }, Stay)
-      | `Key (`ASCII 'c', []) -> (open_config ~book ~measure ~balance_view_text t, Stay)
+          ({ t_next with selected = sel; list_scroll = 0; detail_scroll = 0 }, Screen.Stay)
+      | `Key (`ASCII 'c', []) ->
+          (* A picker that cannot open says why once. *)
+          let next = config_picker env t in
+          ( next,
+            if next.notice <> "" && next.notice <> t.notice then Screen.Message next.notice
+            else Screen.Stay )
       | `Key (`ASCII 'p', []) ->
-          let form = balance_print_preview ~book ~measure ~roles ~balance_view_text t in
-          ({ t with overlay = Print_preview { form; scroll = 0 } }, Stay)
+          let form = print_preview_form env t in
+          ({ t with overlay = Print_preview { form; scroll = 0 } }, Screen.Stay)
       | `Key (`ASCII 'o', []) -> (
-          match selected_account ~book ~measure ~roles ~balance_view_text t with
-          | Some (locus, measure, amount) -> (t, Observe { locus; measure; amount })
-          | None -> (t, Stay))
+          match selected_account env t with
+          | Some (locus, measure, value) ->
+              let amount = match value with Book_display.Exact n -> Some n | _ -> None in
+              (t, Screen.Observe { locus; measure; amount })
+          | None -> (t, Screen.Stay))
       | `Key (`Home, []) ->
-          if t.pane = `Detail then ({ t with detail_scroll = 0 }, Stay) else select 0
+          if t.pane = `Detail then ({ t with detail_scroll = 0 }, Screen.Stay) else select 0
       | `Key (`End, []) ->
           if t.pane = `Detail then
-            let _, view =
-              detail_viewport ~layout ~width_of ~book ~measure ~roles ~balance_view_text t
-            in
-            ({ t with detail_scroll = view.last }, Stay)
+            let _, view = detail_window ~layout ~width_of env t in
+            ({ t with detail_scroll = view.last }, Screen.Stay)
           else select (count () - 1)
       | `Key ((`Arrow `Up | `ASCII ('k' | 'K')), []) -> move ~detail:(fun _ -> -1) ~list:(-1)
       | `Key ((`Arrow `Down | `ASCII ('j' | 'J')), []) -> move ~detail:(fun _ -> 1) ~list:1
@@ -720,11 +699,12 @@ let handle ~blocked ~book ~measure ~roles ~balance_view_text ~dimensions ~conten
           move ~detail:(fun view -> -max 1 view.capacity) ~list:(-page)
       | `Key ((`Page `Down | `ASCII 'd'), _) ->
           move ~detail:(fun view -> max 1 view.capacity) ~list:page
-      | _ -> (t, Stay))
+      | _ -> (t, Screen.Stay))
 
-let screen ~book ~measure ~roles ~balance_view_text ~dimensions:(width, height) ~screen_height
-    ~width_of t =
-  let items_list = items ~book ~measure ~roles ~balance_view_text t in
+let screen (env : Screen.env) (geometry : Screen.geometry) t =
+  let book = env.book and width_of = geometry.width_of in
+  let width, height = geometry.content and screen_height = snd geometry.screen in
+  let items_list = items env t in
   let layout = layout ~content:(width, height) ~screen_height ~detail:(t.pane = `Detail) in
   let heading, lines =
     match t.mode with
@@ -904,64 +884,26 @@ let footer ~dimensions:(width, _) ~width_of t =
 
 (* Screen contract *)
 
-let config_files = [ "balance-view.tsv" ]
-let modal = has_overlay
-let form = active_form
+let config_files = [ balance_view_file ]
 let detail_focused t = t.pane = `Detail
-
-let context (env : Screen.env) =
-  (env.book, env.measure, env.accounting_roles, env.config "balance-view.tsv")
-
-let request_of t next = function
-  | Stay when next.notice <> "" && next.notice <> t.notice -> Screen.Message next.notice
-  | Stay -> Screen.Stay
-  | Back_to_home -> Screen.Home
-  | Open_commands -> Screen.Commands
-  | Cycle_measure direction -> Screen.Cycle_measure direction
-  | Observe { locus; measure; amount } -> Screen.Observe { locus; measure; amount }
-  | Save_balance_view { expected; content } ->
-      Screen.Save_config
-        { file = "balance-view.tsv"; expected; content; admission = Vocabulary_unchanged }
-
-let handle env (geometry : Screen.geometry) t input =
-  let book, measure, roles, balance_view_text = context env in
-  let next, command =
-    handle ~blocked:env.blocked ~book ~measure ~roles ~balance_view_text ~dimensions:geometry.screen
-      ~content:geometry.content ~width_of:geometry.width_of t input
-  in
-  (next, request_of t next command)
 
 let saved _env _geometry result t =
   match result with
-  | Ok () ->
-      (notify_saved t, Screen.Message "Visible Balance accounts saved. Unknown values remain '?'.")
+  | Ok () -> (notify_saved t, Screen.Message saved_notice)
   | Error why -> (notify_save_failed t why, Screen.Stay)
 
 let open_config env t =
-  let book, measure, _, balance_view_text = context env in
-  let next = open_config ~book ~measure ~balance_view_text t in
-  (next, if next.notice <> "" then Screen.Message next.notice else Screen.Message "")
-
-let items env t =
-  let book, measure, roles, balance_view_text = context env in
-  items ~book ~measure ~roles ~balance_view_text t
+  let next = config_picker env t in
+  (next, Screen.Message next.notice)
 
 let detail_viewport env (geometry : Screen.geometry) t =
-  let book, measure, roles, balance_view_text = context env in
   let layout =
     layout ~content:geometry.content ~screen_height:(snd geometry.screen) ~detail:(t.pane = `Detail)
   in
-  detail_viewport ~layout ~width_of:geometry.width_of ~book ~measure ~roles ~balance_view_text t
-
-let print_preview_form env t =
-  let book, measure, roles, balance_view_text = context env in
-  print_preview_form ~book ~measure ~roles ~balance_view_text t
+  detail_window ~layout ~width_of:geometry.width_of env t
 
 let view env (geometry : Screen.geometry) t =
-  let book, measure, roles, balance_view_text = context env in
-  let overlay =
-    overlay ~dimensions:geometry.screen ~body_dimensions:geometry.body ~width_of:geometry.width_of t
-  in
+  let overlay = overlay geometry t in
   {
     Screen.title = Ui_text.tr "Balances";
     subtitle =
@@ -969,10 +911,7 @@ let view env (geometry : Screen.geometry) t =
         (match t.mode with
         | `Current -> "Selected Locus × Measure; balance-view order only."
         | `Accounting -> "Current role-based quantities; different Measures are not combined.");
-    rows =
-      lazy
-        (screen ~book ~measure ~roles ~balance_view_text ~dimensions:geometry.content
-           ~screen_height:(snd geometry.screen) ~width_of:geometry.width_of t);
+    rows = lazy (screen env geometry t);
     footer = footer ~dimensions:geometry.screen ~width_of:geometry.width_of t;
     overlay;
     cursor = Option.bind overlay (fun frame -> frame.Ui_overlay.cursor);

@@ -54,6 +54,20 @@ let recent_measure book ~except =
       | Some (m, _) -> m
       | None -> "")
 
+let admitted_loci book =
+  match B.approved_loci book with
+  | Some loci when loci <> [] -> loci
+  | _ ->
+      let from_entries =
+        List.concat_map
+          (fun (e : B.entry) -> List.map (fun (p : B.posting) -> p.locus) e.effects)
+          (B.entries book)
+      in
+      let from_plans =
+        List.concat_map (fun (p : B.plan) -> List.map fst p.changes) (B.plans book)
+      in
+      List.sort_uniq String.compare (from_entries @ from_plans)
+
 let locus_candidates book query =
   let query = String.lowercase_ascii (String.trim query) in
   let choices = Option.value ~default:[] (B.approved_loci book) in

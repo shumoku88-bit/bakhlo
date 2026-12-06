@@ -21,6 +21,10 @@ val recent_measure : B.t -> except:string list -> string
     book's first Measure not in [except], else [""]. Abroad in shekels, an exchange
     or an original amount offers ils rather than the book's first foreign Measure. *)
 
+val admitted_loci : B.t -> string list
+(** The Loci a household can choose: the approved list, or, when the book has none, every
+    Locus its entries and plans use, sorted. *)
+
 val locus_candidates : B.t -> string -> string list
 (** Approved Loci whose ID or label starts with the query (any case), an exact ID
     first; every approved Locus for a blank query. *)

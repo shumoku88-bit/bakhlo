@@ -11,6 +11,23 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/balances (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old Balances screen (with its old Balance_items) and the new one were driven side by
+  side: 6,000 runs per seed over random books (Loci with and without zero-origin support,
+  so exact and unsupported balances mix), random roles, three Measures, balance-view.tsv
+  missing, valid or unreadable, stopped writes, 50 steps each of random keys (both views,
+  both panes, the picker, its review, print preview, observe) and picker openings from
+  Commands, saves that succeed (and change the captured file) or fail, comparing state,
+  request, rows, footer, subtitle, overlay, caret and every query of the interface after
+  every step (without sharing). Three seeds, 900,000 steps, 485 saves, 6,194 observe
+  requests, 93,824 steps in print preview, 0 differences. A positive subtotal without its
+  "+" gave 33,930 differences in 300,000; repeating an unchanged picker notice gave 3,837.
+- The Accounting rows and their lines on 109,500 entries, best of 10: 0.03 and 0.05 ms,
+  before and after.
+- CI for `91c8f93` passed.
+
 ## Finish tui/screens/attention (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
