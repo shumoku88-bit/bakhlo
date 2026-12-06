@@ -172,28 +172,6 @@ let current_measure (env : Screen.env) t =
 let points_of (snap : R.snapshot) =
   if Array.length snap.R.series = 0 then [||] else snap.R.series.(0).R.points
 
-(* The point whose window covers a day. *)
-let find_covering points day =
-  let rec loop index =
-    if index >= Array.length points then None
-    else
-      let point = points.(index) in
-      if point.R.start_day <= day && day < point.R.end_exclusive then Some index
-      else loop (index + 1)
-  in
-  loop 0
-
-(* A point that contains the whole selected period. *)
-let find_containing points start_day end_exclusive =
-  let rec loop index =
-    if index >= Array.length points then None
-    else
-      let point = points.(index) in
-      if point.R.start_day <= start_day && end_exclusive <= point.R.end_exclusive then Some index
-      else loop (index + 1)
-  in
-  loop 0
-
 let effective_index t (snap : R.snapshot) =
   let points = points_of snap in
   let count = Array.length points in
@@ -202,14 +180,16 @@ let effective_index t (snap : R.snapshot) =
     match t.selected_period with
     | None -> count - 1
     | Some (start_day, end_exclusive) -> (
-        (* The selected start names the point; a finer or coarser grain keeps
-           the start when it can. *)
-        match find_covering points start_day with
+        (* The point whose window covers the selected start; else one that
+           contains the whole selected period; else the last. A finer or coarser
+           grain keeps the start when it can. *)
+        let covering (p : R.point) = p.start_day <= start_day && start_day < p.end_exclusive in
+        let containing (p : R.point) =
+          p.start_day <= start_day && end_exclusive <= p.end_exclusive
+        in
+        match Array.find_index covering points with
         | Some index -> index
-        | None -> (
-            match find_containing points start_day end_exclusive with
-            | Some index -> index
-            | None -> count - 1))
+        | None -> Option.value (Array.find_index containing points) ~default:(count - 1))
 
 let period_at (snap : R.snapshot) index =
   let points = points_of snap in
@@ -295,10 +275,9 @@ let editor_name t = match t.editor with Some editor -> editor.name | None -> ""
 let editor_days t = match t.editor with Some editor -> editor.day_text | None -> ""
 let editor_field t = match t.editor with Some editor -> editor.field | None -> `Name
 
+(* Characters, not bytes: a byte 10xxxxxx continues the character before it. *)
 let utf8_length text =
-  let count = ref 0 in
-  String.iter (fun c -> if Char.code c land 0xc0 <> 0x80 then incr count) text;
-  !count
+  String.fold_left (fun n c -> if Char.code c land 0xc0 <> 0x80 then n + 1 else n) 0 text
 
 (* Grain and scope *)
 
@@ -321,14 +300,11 @@ let previous_scope = function
 
 let catalog (env : Screen.env) t = R.catalog env.book ~measure:(current_measure env t)
 
+(* The slot [index] gets the candidate; the next empty slot adds it at the end. *)
 let replace_at coordinates index candidate =
-  let rec loop i acc = function
-    | [] -> List.rev (candidate :: acc)
-    | head :: rest ->
-        if i = index then List.rev_append acc (candidate :: rest)
-        else loop (i + 1) (head :: acc) rest
-  in
-  loop 0 [] coordinates
+  if index < List.length coordinates then
+    List.mapi (fun i c -> if i = index then candidate else c) coordinates
+  else coordinates @ [ candidate ]
 
 let open_picker (env : Screen.env) t =
   let coordinates = effective_coordinates env t in
@@ -337,12 +313,7 @@ let open_picker (env : Screen.env) t =
   let cursor =
     match List.nth_opt coordinates target with
     | Some coordinate ->
-        let rec find index = function
-          | [] -> 0
-          | candidate :: rest ->
-              if same_coordinate candidate coordinate then index else find (index + 1) rest
-        in
-        find 0 candidates
+        Option.value (List.find_index (same_coordinate coordinate) candidates) ~default:0
     | None -> 0
   in
   { t with picker = Some { target; cursor; notice = "" } }
@@ -388,19 +359,11 @@ let remove_pick (env : Screen.env) t (picker : picker) =
 
 (* Day annotations *)
 
+(* "3, 15.20" reads 3, 15 and 20: space, comma and dot all separate. *)
 let split_day_tokens text =
-  let buffer = Buffer.create 16 in
-  let tokens = ref [] in
-  String.iter
-    (fun c ->
-      if c = ' ' || c = ',' || c = '.' then (
-        if Buffer.length buffer > 0 then (
-          tokens := Buffer.contents buffer :: !tokens;
-          Buffer.clear buffer))
-      else Buffer.add_char buffer c)
-    text;
-  if Buffer.length buffer > 0 then tokens := Buffer.contents buffer :: !tokens;
-  List.rev !tokens
+  String.map (fun c -> if c = ',' || c = '.' then ' ' else c) text
+  |> String.split_on_char ' '
+  |> List.filter (( <> ) "")
 
 let selected_month (env : Screen.env) t =
   match project env t with
@@ -416,9 +379,8 @@ let selected_month (env : Screen.env) t =
         | Error _ -> None)
 
 let parse_days text length =
-  let tokens = split_day_tokens text in
-  let rec loop seen acc = function
-    | [] -> Ok (List.rev acc)
+  let rec loop days = function
+    | [] -> Ok (List.rev days)
     | token :: rest -> (
         if not (String.for_all (fun c -> c >= '0' && c <= '9') token) then
           Error "Days accept numbers separated by space, comma or dot."
@@ -428,10 +390,10 @@ let parse_days text length =
           | Some day ->
               if day < 1 || day > length then
                 Error (Printf.sprintf "Day %d does not exist in that month." day)
-              else if List.mem day seen then loop seen acc rest
-              else loop (day :: seen) (day :: acc) rest)
+              else if List.mem day days then loop days rest
+              else loop (day :: days) rest)
   in
-  loop [] [] tokens
+  loop [] (split_day_tokens text)
 
 let insert_text editor text =
   match editor.field with
@@ -459,43 +421,38 @@ let open_editor (env : Screen.env) t =
     | Some month ->
         { t with editor = Some { month; name = ""; day_text = ""; field = `Name; notice = "" } }
 
-let apply_editor t (editor : editor) =
+(* The trimmed name, or what is wrong with it. *)
+let checked_name (editor : editor) =
   let name = String.trim editor.name in
-  if name = "" then
-    ({ t with editor = Some { editor with notice = "Name the annotation." } }, Screen.Stay)
-  else if utf8_length name > max_name_chars then
-    ( { t with editor = Some { editor with notice = "A name holds at most 32 characters." } },
-      Screen.Stay )
-  else
-    match parse_days editor.day_text editor.month.length with
-    | Error why -> ({ t with editor = Some { editor with notice = why } }, Screen.Stay)
-    | Ok [] ->
-        ({ t with editor = Some { editor with notice = "Mark at least one day." } }, Screen.Stay)
-    | Ok days ->
-        ( {
-            t with
-            overlays = t.overlays @ [ { month = editor.month.key; name; days } ];
-            editor = None;
-          },
-          Screen.Stay )
+  if name = "" then Error "Name the annotation."
+  else if utf8_length name > max_name_chars then Error "A name holds at most 32 characters."
+  else Ok name
+
+let apply_editor t (editor : editor) =
+  let refuse notice = ({ t with editor = Some { editor with notice } }, Screen.Stay) in
+  match checked_name editor with
+  | Error why -> refuse why
+  | Ok name -> (
+      match parse_days editor.day_text editor.month.length with
+      | Error why -> refuse why
+      | Ok [] -> refuse "Mark at least one day."
+      | Ok days ->
+          ( {
+              t with
+              overlays = t.overlays @ [ { month = editor.month.key; name; days } ];
+              editor = None;
+            },
+            Screen.Stay ))
 
 (* Input *)
 
-let scrub t (snap : R.snapshot) delta =
-  let points = points_of snap in
-  let count = Array.length points in
+(* Selects the point at [index], kept inside the chart: [max_int] is the last. *)
+let select t (snap : R.snapshot) index =
+  let count = Array.length (points_of snap) in
   if count = 0 then t
-  else
-    let index = max 0 (min (count - 1) (effective_index t snap + delta)) in
-    { t with selected_period = period_at snap index }
+  else { t with selected_period = period_at snap (max 0 (min (count - 1) index)) }
 
-let jump t (snap : R.snapshot) last =
-  let points = points_of snap in
-  let count = Array.length points in
-  if count = 0 then t
-  else
-    let index = if last then count - 1 else 0 in
-    { t with selected_period = period_at snap index }
+let scrub t snap delta = select t snap (effective_index t snap + delta)
 
 let help_form () =
   let lines =
@@ -528,36 +485,28 @@ let regrain t grain =
   { next with viewport_start = (if sliding next then t.viewport_start else 0) }
 
 let handle_chart (env : Screen.env) t input =
-  let outcome = project env t in
   let stay t = (t, Screen.Stay) in
+  (* A key that moves the selection needs the chart; without one it does nothing. *)
+  let on_chart select =
+    match project env t with Ok snap -> stay (select snap) | Error _ -> stay t
+  in
+  let regrained grain = relocate env (regrain (remember_period env t) grain) in
+  let rescoped scope =
+    if t.grain <> R.Day then t
+    else relocate env { (remember_period env t) with scope; viewport_start = 0 }
+  in
   match input with
   | `Key (`ASCII ('q' | 'Q'), []) | `Key (`Escape, []) -> (t, Screen.Home)
-  | `Key (`ASCII '[', []) -> stay (relocate env (regrain (remember_period env t) (coarser t.grain)))
-  | `Key (`ASCII ']', []) -> stay (relocate env (regrain (remember_period env t) (finer t.grain)))
-  | `Key (`ASCII 's', []) ->
-      if t.grain = R.Day then
-        stay
-          (relocate env
-             { (remember_period env t) with scope = next_scope t.scope; viewport_start = 0 })
-      else stay t
-  | `Key (`ASCII 'S', []) ->
-      if t.grain = R.Day then
-        stay
-          (relocate env
-             { (remember_period env t) with scope = previous_scope t.scope; viewport_start = 0 })
-      else stay t
-  | `Key ((`ASCII 'h' | `Arrow `Left), []) -> (
-      match outcome with Ok snap -> stay (scrub t snap (-1)) | Error _ -> stay t)
-  | `Key ((`ASCII 'l' | `Arrow `Right), []) -> (
-      match outcome with Ok snap -> stay (scrub t snap 1) | Error _ -> stay t)
-  | `Key ((`ASCII 'k' | `Arrow `Up), []) -> (
-      match outcome with Ok snap -> stay (scrub t snap (-1)) | Error _ -> stay t)
-  | `Key ((`ASCII 'j' | `Arrow `Down), []) -> (
-      match outcome with Ok snap -> stay (scrub t snap 1) | Error _ -> stay t)
-  | `Key (`Home, []) -> (
-      match outcome with Ok snap -> stay (jump t snap false) | Error _ -> stay t)
-  | `Key (`End, []) -> (
-      match outcome with Ok snap -> stay (jump t snap true) | Error _ -> stay t)
+  | `Key (`ASCII '[', []) -> stay (regrained (coarser t.grain))
+  | `Key (`ASCII ']', []) -> stay (regrained (finer t.grain))
+  | `Key (`ASCII 's', []) -> stay (rescoped (next_scope t.scope))
+  | `Key (`ASCII 'S', []) -> stay (rescoped (previous_scope t.scope))
+  | `Key ((`ASCII ('h' | 'k') | `Arrow (`Left | `Up)), []) ->
+      on_chart (fun snap -> scrub t snap (-1))
+  | `Key ((`ASCII ('l' | 'j') | `Arrow (`Right | `Down)), []) ->
+      on_chart (fun snap -> scrub t snap 1)
+  | `Key (`Home, []) -> on_chart (fun snap -> select t snap 0)
+  | `Key (`End, []) -> on_chart (fun snap -> select t snap max_int)
   | `Key (`Enter, []) -> stay { t with projection = None }
   | `Key (`ASCII ('a' | 'A'), []) -> stay (open_picker env t)
   | `Key (`ASCII 'o', []) -> stay (open_editor env t)
@@ -570,76 +519,48 @@ let handle_chart (env : Screen.env) t input =
   | _ -> (t, Screen.Ignored)
 
 let handle_picker (env : Screen.env) t (picker : picker) input =
-  let stay t = (t, Screen.Stay) in
-  let candidates = catalog env t in
-  let coordinates = effective_coordinates env t in
+  let stay picker = ({ t with picker }, Screen.Stay) in
+  let move delta = stay (Some (move_cursor (catalog env t) picker delta)) in
   match input with
-  | `Key (`ASCII ('q' | 'Q'), []) | `Key (`Escape, []) -> stay { t with picker = None }
+  | `Key (`ASCII ('q' | 'Q'), []) | `Key (`Escape, []) -> stay None
   | `Key (`ASCII ('1' .. '5' as c), []) ->
       let slot = Char.code c - Char.code '1' in
-      let occupied = slot < List.length coordinates in
-      let next_empty = List.length coordinates in
-      if occupied || slot = next_empty then
-        stay { t with picker = Some { picker with target = slot; notice = "" } }
-      else
-        stay
-          {
-            t with
-            picker = Some { picker with notice = "Choose an occupied slot or the next empty slot." };
-          }
-  | `Key ((`ASCII 'h' | `Arrow `Left), []) ->
-      stay { t with picker = Some (move_cursor candidates picker (-1)) }
-  | `Key ((`ASCII 'l' | `Arrow `Right), []) ->
-      stay { t with picker = Some (move_cursor candidates picker 1) }
-  | `Key ((`ASCII 'k' | `Arrow `Up), []) ->
-      stay { t with picker = Some (move_cursor candidates picker (-1)) }
-  | `Key ((`ASCII 'j' | `Arrow `Down), []) ->
-      stay { t with picker = Some (move_cursor candidates picker 1) }
+      (* An occupied slot, or the next empty one. *)
+      if slot <= List.length (effective_coordinates env t) then
+        stay (Some { picker with target = slot; notice = "" })
+      else stay (Some { picker with notice = "Choose an occupied slot or the next empty slot." })
+  | `Key ((`ASCII ('h' | 'k') | `Arrow (`Left | `Up)), []) -> move (-1)
+  | `Key ((`ASCII ('l' | 'j') | `Arrow (`Right | `Down)), []) -> move 1
   | `Key (`Enter, []) -> apply_pick env t picker
   | `Key (`ASCII ('x' | 'X'), []) -> remove_pick env t picker
   | _ -> (t, Screen.Ignored)
 
 let handle_editor t (editor : editor) input =
-  let stay t = (t, Screen.Stay) in
+  let stay editor = ({ t with editor }, Screen.Stay) in
   match input with
-  | `Key (`Escape, []) -> stay { t with editor = None }
+  | `Key (`Escape, []) -> stay None
   | `Key (`Tab, []) | `Key (`Tab, [ `Shift ]) ->
-      let field = if editor.field = `Name then `Days else `Name in
-      stay { t with editor = Some { editor with field } }
-  | `Key (`Backspace, []) -> stay { t with editor = Some (backspace_text editor) }
+      stay (Some { editor with field = (if editor.field = `Name then `Days else `Name) })
+  | `Key (`Backspace, []) -> stay (Some (backspace_text editor))
   | `Key (`Enter, []) -> (
-      match editor.field with
-      | `Name ->
-          let name = String.trim editor.name in
-          if name = "" then
-            stay { t with editor = Some { editor with notice = "Name the annotation." } }
-          else if utf8_length name > max_name_chars then
-            stay
-              {
-                t with
-                editor = Some { editor with notice = "A name holds at most 32 characters." };
-              }
-          else stay { t with editor = Some { editor with field = `Days; notice = "" } }
-      | `Days -> apply_editor t editor)
+      match (editor.field, checked_name editor) with
+      | `Name, Error notice -> stay (Some { editor with notice })
+      | `Name, Ok _ -> stay (Some { editor with field = `Days; notice = "" })
+      | `Days, _ -> apply_editor t editor)
   | `Key (key, []) -> (
       match Line_edit.typed key with
-      | Some text -> stay { t with editor = Some (insert_text editor text) }
+      | Some text -> stay (Some (insert_text editor text))
       | None -> (t, Screen.Ignored))
   | _ -> (t, Screen.Ignored)
 
-let handle_owner (env : Screen.env) t input =
-  match t.editor with
-  | Some editor -> handle_editor t editor input
-  | None -> (
-      match t.help with
-      | Some form -> ({ t with help = Report_period.handle_help form input }, Screen.Stay)
-      | None -> (
-          match t.picker with
-          | Some picker -> handle_picker env t picker input
-          | None -> handle_chart env t input))
-
 let handle (env : Screen.env) (_geometry : Screen.geometry) t input =
-  let t, request = handle_owner env t input in
+  let t, request =
+    match (t.editor, t.help, t.picker) with
+    | Some editor, _, _ -> handle_editor t editor input
+    | None, Some form, _ -> ({ t with help = Report_period.handle_help form input }, Screen.Stay)
+    | None, None, Some picker -> handle_picker env t picker input
+    | None, None, None -> handle_chart env t input
+  in
   (settle env t, request)
 
 (* Painting: LOAM's full-screen Trend layout (Loam.Tui.LocusTrendComparePane):
@@ -826,21 +747,17 @@ let guide_columns ~plot_width t (snap : R.snapshot) start visible =
         then Some (UChart.x_for_index plot_width visible k)
         else None)
 
+(* Exactly the content's rows, each cut to its width. *)
 let bounded_rows (geometry : Screen.geometry) rows =
   let width, height = geometry.content in
-  let width = max 0 width and height = max 0 height in
-  let rows = List.filteri (fun i _ -> i < height) rows in
-  let rows =
-    List.map
-      (fun (style, text) ->
-        match style with
-        | O.Spans spans ->
-            let spans = O.clip_spans ~width_of:geometry.width_of width spans in
-            (O.Spans spans, O.spans_text spans)
-        | _ -> (style, O.clip_text ~width_of:geometry.width_of width text))
-      rows
-  in
-  rows @ List.init (max 0 (height - List.length rows)) (fun _ -> (O.Plain, ""))
+  let width_of = geometry.width_of and width = max 0 width in
+  O.fill (max 0 height) rows
+  |> List.map (fun (style, text) ->
+      match style with
+      | O.Spans spans ->
+          let spans = O.clip_spans ~width_of width spans in
+          (O.Spans spans, O.spans_text spans)
+      | _ -> (style, O.clip_text ~width_of width text))
 
 let series_values (snap : R.snapshot) start visible =
   Array.to_list snap.R.series
@@ -1128,17 +1045,10 @@ let footer ~width_of ~(geometry : Screen.geometry) t =
                @ [ "? help"; "Space Commands"; "q/Esc Home" ])))
 
 let view (env : Screen.env) (geometry : Screen.geometry) t : Screen.view =
+  let form = match t.editor with Some editor -> Some (editor_form editor) | None -> t.help in
   let overlay =
-    match t.editor with
-    | Some editor ->
-        Ui_overlay.form ~width_of:geometry.width_of ~screen:geometry.screen ~body:geometry.body
-          (editor_form editor)
-    | None -> (
-        match t.help with
-        | Some form ->
-            Ui_overlay.form ~width_of:geometry.width_of ~screen:geometry.screen ~body:geometry.body
-              form
-        | None -> None)
+    Option.bind form
+      (Ui_overlay.form ~width_of:geometry.width_of ~screen:geometry.screen ~body:geometry.body)
   in
   {
     Screen.title = tr "Trend / Locus comparison";

@@ -2,7 +2,6 @@
    path exists only after an explicit Run over a typed assumption. That
    assumption is ephemeral: nothing is saved, published or treated as evidence. *)
 module Day = Bakhlo_household.Day
-module A = Draft
 module O = Ui_render
 module P = Report_period
 module Frame = Report_frame
@@ -65,47 +64,28 @@ let book_changed ~before:_ ~after:_ t = ({ t with requested = false; notice = ""
 let field_label width =
   if width >= 50 then "Assume Scheduled complete through: " else "Assume Scheduled: "
 
-let field_row (geometry : Screen.geometry) t =
-  let width, _ = geometry.content in
-  let width_of = geometry.width_of in
-  let label = field_label width in
-  let room = max 0 (width - width_of label) in
-  match t.focus with
-  | Field ->
-      let text, caret = O.input_text ~width_of ~width:room ~cursor:None ~caret:"|" (assumption t) in
-      ( (match caret with Some column -> O.Input (width_of label + column) | None -> O.Active),
-        label ^ text )
-  | Run -> (O.Plain, label ^ O.clip_text ~width_of room (assumption t))
-
-let run_row t = ((if t.focus = Run then O.Active else O.Plain), "[Run conditional]")
-
-let wrapped ~width_of width style text =
-  List.map (fun line -> (style, line)) (O.wrap_text ~width_of (max 1 width) text)
-
 (* Everything below the two unconditional rows is scrollable. *)
 let remainder (env : Screen.env) (geometry : Screen.geometry) t =
   let width, _ = geometry.content in
   let width_of = geometry.width_of in
+  let field =
+    Frame.input_row ~width_of ~width ~focused:(t.focus = Field) (field_label width) (assumption t)
+  in
+  let run = ((if t.focus = Run then O.Active else O.Plain), "[Run conditional]") in
   let disclaimer =
-    List.concat_map
-      (fun (style, text) -> wrapped ~width_of width style text)
-      [
-        (O.Chrome, "No retained complete-future evidence is available for this report.");
-        (O.Chrome, "Known Scheduled items are not all future flows.");
-        (O.Chrome, "Running this does not write or upgrade the assumption into evidence.");
-      ]
+    [
+      (O.Chrome, "No retained complete-future evidence is available for this report.");
+      (O.Chrome, "Known Scheduled items are not all future flows.");
+      (O.Chrome, "Running this does not write or upgrade the assumption into evidence.");
+    ]
   in
   let status =
     match result env t with
-    | Ok snapshot ->
-        List.concat_map
-          (fun (style, text) -> wrapped ~width_of width style text)
-          (Report.render_lines ~book:env.book snapshot)
-    | Error why when (not t.requested) && t.notice = "" -> wrapped ~width_of width O.Chrome why
-    | Error why ->
-        wrapped ~width_of width O.Status ("Liquidity conditional projection unavailable: " ^ why)
+    | Ok snapshot -> Report.render_lines ~book:env.book snapshot
+    | Error why when (not t.requested) && t.notice = "" -> [ (O.Chrome, why) ]
+    | Error why -> [ (O.Status, "Liquidity conditional projection unavailable: " ^ why) ]
   in
-  [ field_row geometry t; run_row t ] @ disclaimer @ status
+  field :: run :: List.concat_map (Frame.wrapped ~width_of width) (disclaimer @ status)
 
 let handle (env : Screen.env) geometry t input =
   let clear t = (t, Screen.Message "") in
@@ -153,11 +133,9 @@ let view (env : Screen.env) (geometry : Screen.geometry) t =
     Ui_panel.window ~capacity:(Frame.capacity geometry) ~count:(List.length body) ~scroll:t.scroll
       ~selected:(if t.focus = Field then Some 0 else None)
   in
-  let visible =
-    List.filteri (fun i _ -> i >= window.start && i < window.start + window.capacity) body
-  in
+  let visible = Ui_panel.shown ~start:window.start ~capacity:window.capacity body in
   let rows =
-    List.filteri (fun i _ -> i < max 0 height) (top @ visible)
+    List.take (max 0 height) (top @ visible)
     |> List.map (fun (style, text) -> (style, O.clip_text ~width_of (max 0 width) text))
   in
   let cursor =

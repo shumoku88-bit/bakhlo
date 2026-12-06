@@ -12,8 +12,17 @@ let preset_of_key = function
   | _ -> IncExp.All_time
 
 let checked (env : Screen.env) preset offset =
-  Result.bind (env.config boundary_file) (fun boundary_presets_text ->
-      IncExp.resolve_period ~today:env.today ~preset ~offset ~boundary_presets_text)
+  let ( let* ) = Result.bind in
+  let* boundary_presets_text = env.config boundary_file in
+  IncExp.resolve_period ~today:env.today ~preset ~offset ~boundary_presets_text
+
+(* What a period report shows when its window does not resolve. *)
+let unavailable why =
+  [
+    (Ui_render.Heading, Ui_text.tr "Report period unavailable:");
+    (Ui_render.Plain, why);
+    (Ui_render.Chrome, "Supply an explicit boundary-presets.tsv or choose Month / Year.");
+  ]
 
 let print_form ~id ~title lines =
   Ui_form.create ~id ~title:(Ui_text.tr title) ~summary:lines

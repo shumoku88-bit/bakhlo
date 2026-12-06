@@ -8,10 +8,8 @@ type t = { rows : row array; selected : int; top : int }
 
 let create rows ~offset =
   let rows = Array.of_list rows in
-  let rec find i =
-    if i >= Array.length rows then 0 else if rows.(i).offset = offset then i else find (i + 1)
-  in
-  { rows; selected = find 0; top = 0 }
+  let selected = Array.find_index (fun row -> row.offset = offset) rows in
+  { rows; selected = Option.value selected ~default:0; top = 0 }
 
 let selected t = if t.selected < Array.length t.rows then Some t.rows.(t.selected) else None
 

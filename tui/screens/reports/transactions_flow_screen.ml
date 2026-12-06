@@ -30,7 +30,7 @@ let create () =
 
 let enter t = { t with detail_frame = Frame.create; detail = false; help = None; preview = None }
 let modal t = Option.is_some t.preview || Option.is_some t.help
-let form t = match t.preview with Some f -> Some f | None -> t.help
+let form t = match t.preview with Some _ -> t.preview | None -> t.help
 let preset t = t.report.preset
 let selected_row t = t.report.selected_row
 let detail_focused t = t.detail
@@ -67,14 +67,15 @@ let coordinate_count (env : Screen.env) t =
 let selected (env : Screen.env) t =
   Ui_panel.clamp_index ~count:(coordinate_count env t) t.report.selected_row
 
+(* From 100 columns the table takes two thirds (at least 60) and the detail the
+   rest, past one blank column. *)
+let left_width width = max 60 (min (width * 2 / 3) (width - 36))
+
 (* Detail lines at the width the detail actually gets, so the handler's clamp
    and the renderer agree. *)
 let detail_width (geometry : Screen.geometry) =
   let width, _ = geometry.Screen.content in
-  if width >= 100 then
-    let left_width = max 60 (min (width * 2 / 3) (width - 36)) in
-    width - left_width - 1
-  else width
+  if width >= 100 then width - left_width width - 1 else width
 
 let detail_lines (env : Screen.env) (geometry : Screen.geometry) t =
   match report_of env t with
@@ -104,10 +105,9 @@ let handle (env : Screen.env) geometry t input =
       }
   in
   let print () =
-    match period_of env t with
+    match report_of env t with
     | Error why -> (t, Screen.Message why)
-    | Ok period_value ->
-        let rep = Flow.compute_report ~book:env.book ~period:period_value in
+    | Ok rep ->
         let lines = Flow.print_summary ~book:env.book ~report:rep in
         stay
           {
@@ -158,18 +158,18 @@ let handle (env : Screen.env) geometry t input =
             stay { t with detail = true; detail_frame = Frame.create }
         | None, None, _ -> (t, Screen.Ignored))
 
+(* The table's heading rows stay; its coordinate rows scroll just enough to show
+   the selected one. *)
 let table ~geometry ~width ~title ~count ~selected rows =
   let capacity = Frame.capacity geometry in
   let header = List.length rows - count in
   let visible = max 1 (capacity - header) in
   let start = if selected < visible then 0 else selected + 1 - visible in
-  let head = List.filteri (fun i _ -> i < header) rows in
-  let body = List.filteri (fun i _ -> i >= header + start && i < header + start + visible) rows in
   let position = Frame.position ~count ~capacity:visible { Frame.scroll = start } in
-  let height = snd geometry.Screen.content in
-  Ui_panel.frame_rows ~inset:0 ~bottom_label:position ~width_of:geometry.width_of ~width ~height
-    ~focused:true ~title
-    (List.map (fun (style, text) -> (style, " " ^ text)) (head @ body))
+  Frame.frame ~bottom_label:position
+    ~geometry:{ geometry with Screen.content = (width, snd geometry.Screen.content) }
+    ~title
+    (List.take header rows @ Ui_panel.shown ~start:(header + start) ~capacity:visible rows)
 
 let rows (env : Screen.env) (geometry : Screen.geometry) t =
   let width, _ = geometry.content in
@@ -177,17 +177,12 @@ let rows (env : Screen.env) (geometry : Screen.geometry) t =
   let wide = width >= 100 in
   match report_of env t with
   | Error why ->
-      Frame.block ~geometry ~title:"Transactions Flow · Period Unavailable"
-        [
-          (O.Heading, Ui_text.tr "Report period unavailable:");
-          (O.Plain, why);
-          (O.Chrome, "Supply an explicit boundary-presets.tsv or choose Month / Year.");
-        ]
+      Frame.block ~geometry ~title:"Transactions Flow · Period Unavailable" (P.unavailable why)
   | Ok rep ->
       let count = List.length rep.rows in
       let selected = Ui_panel.clamp_index ~count t.report.selected_row in
       let title = Printf.sprintf "Transactions Flow • %s" (IncExp.preset_label t.report.preset) in
-      let left_width = max 60 (min (width * 2 / 3) (width - 36)) in
+      let left_width = left_width width in
       let table_rows width =
         Flow.render_summary_lines
           ~width:(max 0 (width - 4))
@@ -215,7 +210,6 @@ let rows (env : Screen.env) (geometry : Screen.geometry) t =
       else table ~geometry ~width ~title ~count ~selected (table_rows width)
 
 let view env geometry t =
-  let overlay = match t.preview with Some _ -> t.preview | None -> t.help in
   let footer =
     if Option.is_some t.help then Frame.help_footer
     else if t.detail then
@@ -229,4 +223,4 @@ let view env geometry t =
         "Enter/Tab detail  1-5 period  [ / ] shift  p print  q/Esc Home";
       ]
   in
-  P.view_of ~title:"Transactions Flow" ~geometry ~rows:(lazy (rows env geometry t)) overlay ~footer
+  P.view_of ~title:"Transactions Flow" ~geometry ~rows:(lazy (rows env geometry t)) (form t) ~footer

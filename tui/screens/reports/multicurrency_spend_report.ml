@@ -4,7 +4,6 @@
 module B = Bakhlo_household.Book
 module MS = Bakhlo_household.Multicurrency_spend
 module O = Ui_render
-module A = Draft
 
 let amount book measure quanta = Book_display.format_money book measure quanta ^ " " ^ measure
 

@@ -2,7 +2,6 @@
    boundary presets and explicit Custom dates stay independent sources; a named
    source never silently falls back. Nothing is queried before Run. *)
 module Day = Bakhlo_household.Day
-module A = Draft
 module O = Ui_render
 module P = Report_period
 module Frame = Report_frame
@@ -60,13 +59,6 @@ let windows dates =
   let rec pairs = function a :: (b :: _ as rest) -> (a, b) :: pairs rest | _ -> [] in
   pairs dates
 
-let index_of name names =
-  let rec find index = function
-    | [] -> None
-    | candidate :: rest -> if candidate = name then Some index else find (index + 1) rest
-  in
-  find 0 names
-
 let named_window presets name day =
   match List.assoc_opt name presets with
   | None -> None
@@ -109,6 +101,7 @@ let revalidate t =
   | Calendar_month | Named _ | Custom -> t
 
 let invalidate t = { t with answer = None; notice = ""; scroll = 0 }
+let no_month = "Selected day is not a canonical real date; enter dates explicitly."
 
 let enter env ~focus_day t =
   let t = refresh env t in
@@ -179,37 +172,23 @@ let query (env : Screen.env) t =
             let why = Bakhlo_household.Multicurrency_spend.message refusal in
             ({ t with answer = Some (Error why); notice = why; scroll = 0 }, Some why))
 
-let apply_source (env : Screen.env) kind t =
-  match kind with
-  | Calendar_month -> (
-      match month_window env.today with
-      | Some (start_day, end_day) ->
-          { t with kind; start_day; end_day; answer = None; notice = ""; scroll = 0 }
-      | None ->
-          {
-            t with
-            kind;
-            answer = None;
-            scroll = 0;
-            notice = "Selected day is not a canonical real date; enter dates explicitly.";
-          })
-  | Named name -> (
-      match named_window t.presets name env.today with
-      | Some (start_day, end_day) ->
-          { t with kind; start_day; end_day; answer = None; notice = ""; scroll = 0 }
-      | None ->
-          {
-            t with
-            kind;
-            answer = None;
-            scroll = 0;
-            notice =
-              Printf.sprintf
-                "Preset %s has no adjacent window containing %s; Run is blocked until the dates \
-                 are edited, m is pressed, or the source changes."
-                name env.today;
-          })
-  | Custom -> { t with kind = Custom }
+(* The window a source names for today, or why it names none. Custom keeps the
+   typed dates. *)
+let source_window (env : Screen.env) t = function
+  | Calendar_month -> (month_window env.today, no_month)
+  | Named name ->
+      ( named_window t.presets name env.today,
+        Printf.sprintf
+          "Preset %s has no adjacent window containing %s; Run is blocked until the dates are \
+           edited, m is pressed, or the source changes."
+          name env.today )
+  | Custom -> (Some (t.start_day, t.end_day), "")
+
+let apply_source env kind t =
+  let t = { t with kind; answer = None; scroll = 0 } in
+  match source_window env t kind with
+  | Some (start_day, end_day), _ -> { t with start_day; end_day; notice = "" }
+  | None, why -> { t with notice = why }
 
 let cycle_source (env : Screen.env) delta t =
   if t.presets_error <> "" then
@@ -220,7 +199,7 @@ let cycle_source (env : Screen.env) delta t =
     let current =
       match t.kind with
       | Calendar_month -> Some 0
-      | Named name -> Option.map (fun index -> index + 1) (index_of name names)
+      | Named name -> Option.map (fun index -> index + 1) (List.find_index (( = ) name) names)
       | Custom -> None
     in
     let index =
@@ -243,20 +222,20 @@ let edit t value =
   }
 
 let shift_month (env : Screen.env) delta t =
+  let ( let* ) = Result.bind in
   let base =
     if Day.is_valid t.start_day then t.start_day
     else match month_window env.today with Some (start_day, _) -> start_day | None -> ""
   in
-  match Day.shift_months base delta with
+  let shifted =
+    let* start_day = Day.shift_months base delta in
+    let* end_day = Day.shift_months start_day 1 in
+    Ok (start_day, end_day)
+  in
+  match shifted with
   | Error why -> ({ t with answer = None; notice = why }, Screen.Message why)
-  | Ok start_day -> (
-      match Day.shift_months start_day 1 with
-      | Error why -> ({ t with answer = None; notice = why }, Screen.Message why)
-      | Ok end_day -> (invalidate { t with kind = Calendar_month; start_day; end_day }, Screen.Stay)
-      )
-
-let wrapped ~width_of width style text =
-  List.map (fun line -> (style, line)) (O.wrap_text ~width_of (max 1 width) text)
+  | Ok (start_day, end_day) ->
+      (invalidate { t with kind = Calendar_month; start_day; end_day }, Screen.Stay)
 
 let capacity (geometry : Screen.geometry) =
   max 0 (snd geometry.content - if snd geometry.content < 6 then 3 else 4)
@@ -265,33 +244,31 @@ let body (env : Screen.env) (geometry : Screen.geometry) t =
   let width, _ = geometry.content in
   let width_of = geometry.width_of in
   let disclaimer =
-    List.concat_map
-      (fun (style, text) -> wrapped ~width_of width style text)
-      ([
-         (O.Chrome, "No exchange rate, conversion or home-currency total is inferred.");
-         (O.Chrome, "Retained Actual entries only; not a Trip report and not Scheduled spending.");
-       ]
-      @ if t.presets_error = "" then [] else [ (O.Status, t.presets_error) ])
+    [
+      (O.Chrome, "No exchange rate, conversion or home-currency total is inferred.");
+      (O.Chrome, "Retained Actual entries only; not a Trip report and not Scheduled spending.");
+    ]
+    @ if t.presets_error = "" then [] else [ (O.Status, t.presets_error) ]
   in
   let status =
     match result t with
-    | Ok snapshot ->
-        List.concat_map
-          (fun (style, text) -> wrapped ~width_of width style text)
-          (Report.render_lines ~book:env.book snapshot)
-    | Error why when t.answer = None && t.notice = "" -> wrapped ~width_of width O.Chrome why
-    | Error why -> wrapped ~width_of width O.Status ("Multicurrency Spend unavailable: " ^ why)
+    | Ok snapshot -> Report.render_lines ~book:env.book snapshot
+    | Error why when t.answer = None && t.notice = "" -> [ (O.Chrome, why) ]
+    | Error why -> [ (O.Status, "Multicurrency Spend unavailable: " ^ why) ]
   in
-  let rows = disclaimer @ status in
+  let rows = List.concat_map (Frame.wrapped ~width_of width) (disclaimer @ status) in
   let total = List.length rows + 1 in
   let cap = capacity geometry in
   let first = min total (t.scroll + 1) in
   let last = min total (t.scroll + cap) in
   let scroll_note =
-    wrapped ~width_of width O.Chrome
-      (Printf.sprintf "Scroll %d..%d of %d (j/k, PgUp/PgDn)" first last total)
+    Frame.wrapped ~width_of width
+      (O.Chrome, Printf.sprintf "Scroll %d..%d of %d (j/k, PgUp/PgDn)" first last total)
   in
   scroll_note @ rows
+
+(* Tab goes Start, End, Run and round; Shift-Tab is two steps of it. *)
+let next = function Start -> End_field | End_field -> Run | Run -> Start
 
 let handle env geometry t input =
   let t = resolve env t in
@@ -306,18 +283,8 @@ let handle env geometry t input =
       match P.lowercase input with
       | Some ((`Escape | `ASCII 'q'), []) -> (t, Screen.Home)
       | Some (`ASCII ' ', []) -> (t, Screen.Commands)
-      | Some (`Tab, []) | Some (`Tab, [ `Shift ]) ->
-          let forward = input = `Key (`Tab, []) in
-          let focus =
-            match (t.focus, forward) with
-            | Start, true -> End_field
-            | Start, false -> Run
-            | End_field, true -> Run
-            | End_field, false -> Start
-            | Run, true -> Start
-            | Run, false -> End_field
-          in
-          clear_feedback { t with focus; scroll = 0 }
+      | Some (`Tab, []) -> clear_feedback { t with focus = next t.focus; scroll = 0 }
+      | Some (`Tab, [ `Shift ]) -> clear_feedback { t with focus = next (next t.focus); scroll = 0 }
       | Some (`Enter, []) -> (
           match t.focus with
           | Start -> clear_feedback { t with focus = End_field; scroll = 0 }
@@ -331,19 +298,8 @@ let handle env geometry t input =
           match month_window env.today with
           | Some (start_day, end_day) ->
               clear_feedback
-                {
-                  t with
-                  kind = Calendar_month;
-                  start_day;
-                  end_day;
-                  focus = Run;
-                  answer = None;
-                  notice = "";
-                  scroll = 0;
-                }
-          | None ->
-              let why = "Selected day is not a canonical real date; enter dates explicitly." in
-              ({ t with answer = None; notice = why }, Screen.Message why))
+                { (invalidate t) with kind = Calendar_month; start_day; end_day; focus = Run }
+          | None -> ({ t with answer = None; notice = no_month }, Screen.Message no_month))
       | Some (`Arrow `Left, []) when t.kind = Calendar_month -> shift_month env (-1) t
       | Some (`Arrow `Right, []) when t.kind = Calendar_month -> shift_month env 1 t
       | _ when t.focus = Start || t.focus = End_field -> (
@@ -361,18 +317,11 @@ let view env (geometry : Screen.geometry) t =
   let width, height = geometry.content in
   let width_of = geometry.width_of in
   let compact = height < 6 in
-  let date_row label focused value =
-    let room = max 0 (width - width_of label) in
-    if focused then
-      let text, caret = O.input_text ~width_of ~width:room ~cursor:None ~caret:"|" value in
-      let style =
-        match caret with Some column -> O.Input (width_of label + column) | None -> O.Active
-      in
-      ((style, label ^ text), Option.map (fun column -> width_of label + column) caret)
-    else ((O.Plain, label ^ O.clip_text ~width_of room value), None)
+  let date_row label focus value =
+    Frame.input_row ~width_of ~width ~focused:(t.focus = focus) label value
   in
-  let start_row, start_column = date_row "Start (inclusive): " (t.focus = Start) t.start_day in
-  let end_row, end_column = date_row "End (exclusive): " (t.focus = End_field) t.end_day in
+  let start_row = date_row "Start (inclusive): " Start t.start_day in
+  let end_row = date_row "End (exclusive): " End_field t.end_day in
   let run_row = ((if t.focus = Run then O.Active else O.Plain), "[Run]") in
   let fixed =
     (if compact then [] else [ (O.Chrome, "Window source: " ^ source_label t) ])
@@ -384,21 +333,16 @@ let view env (geometry : Screen.geometry) t =
   let all = body env geometry t in
   let count = List.length all in
   let pane = Ui_panel.window ~capacity:(capacity geometry) ~count ~scroll:t.scroll ~selected:None in
-  let visible =
-    List.filteri (fun index _ -> index >= pane.start && index < pane.start + pane.capacity) all
-  in
-  let rows = List.filteri (fun index _ -> index < height) (fixed @ visible) in
+  let visible = Ui_panel.shown ~start:pane.start ~capacity:pane.capacity all in
+  let rows = List.take (max 0 height) (fixed @ visible) in
+  (* The caret's row counts the source line above the dates. *)
   let cursor =
     let header = max 0 (snd geometry.body - snd geometry.content) in
-    let index =
-      if compact then match t.focus with Start -> Some 0 | End_field -> Some 1 | Run -> None
-      else match t.focus with Start -> Some 1 | End_field -> Some 2 | Run -> None
-    in
-    match index with
-    | Some index ->
-        let column = if t.focus = Start then start_column else end_column in
-        Option.map (fun column -> (column, header + index)) column
-    | None -> None
+    let above = if compact then 0 else 1 in
+    match (t.focus, start_row, end_row) with
+    | Start, (O.Input column, _), _ -> Some (column, header + above)
+    | End_field, _, (O.Input column, _) -> Some (column, header + above + 1)
+    | _ -> None
   in
   {
     Screen.title = "Reports / Multicurrency Spend";

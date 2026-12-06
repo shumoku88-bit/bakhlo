@@ -11,6 +11,40 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/reports (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old report screens (Income & Expense with its compare picker, Transactions Flow,
+  Stock–Flow, Liquidity, Multicurrency Spend, Trend / Locus, with the old frame and
+  period) and the new ones were driven side by side: 300 runs per screen and seed over
+  random books (two Measures, refunds that cancel an entry, exchanges with a fee,
+  original amounts, open, paid and cancelled plans, some up to five months ahead,
+  zero-origin, opening, counted and bounded-history support), boundary presets and
+  balance-view.tsv missing, unreadable, malformed or valid, seven todays, the Measure
+  switched, books and configuration changed mid-run, reloads and saves answered; 60
+  steps each of random keys, typed dates and names, and scripted ways to the compare
+  picker, the table, the detail, a Run, a source change, the annotation editor and the
+  series picker, at random sizes (a sixth small); comparing request, view, modal and
+  every query after every key. Three seeds, 595,857 keys, 0 differences.
+- Two scenes driven directly, three seeds each: the Liquidity text over 60,000 results
+  with more than twelve points (14,918) or a zero change (43,488), 0 differences; the
+  Day window after a scope change over 6,000 runs (1,973 reached a sliding window at
+  its start), 0 differences.
+- Planted bugs, one at a time, 40 runs each (the direct scenes 3,000 and 300): 83
+  planted, 75 caught (10 to 3,271 differences). Not caught, and no reader could see
+  them: a label equal to its id, help and print preview never open together (two), the
+  same window computed again, a month shift that cannot fail on a valid day, a name over
+  32 characters that typing never makes, Income & Expense listing every Measure, a
+  catalog holding every Locus. Seven more showed 0 at first (no way to a compared window
+  the picker no longer lists, no refund cancelling an entry, a script drawn once per
+  program, a difference hidden by the next key, too few future plans, two scenes too
+  rare); after the driver was fixed each was caught.
+- Timing at 109,500 entries (a reader's keys on each screen, then painting, median of
+  nine rounds; old against old in brackets): Income & Expense +0.7% (−2.3%),
+  Transactions Flow −0.1% (−0.6%), Stock–Flow +2.3% (+1.9%), Liquidity +0.5% (+0.4%),
+  Multicurrency Spend −0.1% (−0.2%), Trend / Locus −4.1% (−1.0%): all within the
+  noise. Transactions Flow takes about 1.2 s a key at this size, before and after.
+
 ## Merchant party id typed as in every input box (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

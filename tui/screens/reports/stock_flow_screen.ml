@@ -20,35 +20,40 @@ let config_files = [ P.boundary_file; balance_view_file ]
 let create () = { report = StockFlow.initial (); frame = Frame.create; help = None; preview = None }
 let enter t = { t with frame = Frame.create; help = None; preview = None }
 let modal t = Option.is_some t.preview || Option.is_some t.help
-let form t = match t.preview with Some f -> Some f | None -> t.help
+let form t = match t.preview with Some _ -> t.preview | None -> t.help
 let preset t = t.report.preset
 let scroll t = t.frame.Frame.scroll
 let saved _env _geometry _result t = (t, Screen.Stay)
 
+(* The tracked coordinates of balance-view.tsv, in the Measure of the first one;
+   the debt section is every Locus whose role is Liability, in that Measure. *)
 let result (env : Screen.env) t =
-  (* The debt section: every Locus whose role is Liability. *)
-  let liability_coords tracked_measure =
+  let ( let* ) = Result.bind in
+  let* text = env.config balance_view_file in
+  let* text =
+    Option.to_result text ~none:"Stock–Flow requires an explicit balance-view.tsv selection."
+  in
+  let* coordinates = Balance_view_data.of_string text in
+  let tracked_coords =
+    List.map (fun (c : Balance_view_data.coordinate) -> (c.locus, c.measure)) coordinates
+  in
+  let* measure =
+    match tracked_coords with
+    | (_, measure) :: _ -> Ok measure
+    | [] -> Error "Stock–Flow requires a nonempty balance-view.tsv selection."
+  in
+  let liability_coords =
     List.filter_map
-      (fun (locus, role) -> if role = Roles.Liability then Some (locus, tracked_measure) else None)
+      (fun (locus, role) -> if role = Roles.Liability then Some (locus, measure) else None)
       env.accounting_roles
   in
-  Result.bind (env.config balance_view_file) (function
-    | None -> Error "Stock–Flow requires an explicit balance-view.tsv selection."
-    | Some text ->
-        let pair (c : Balance_view_data.coordinate) = (c.locus, c.measure) in
-        Result.bind
-          (Result.map (List.map pair) (Balance_view_data.of_string text))
-          (fun tracked_coords ->
-            match tracked_coords with
-            | [] -> Error "Stock–Flow requires a nonempty balance-view.tsv selection."
-            | (_, measure) :: _ ->
-                Result.bind (P.checked env t.report.preset t.report.period_offset) (fun period ->
-                    Result.map
-                      (fun report -> (period, report))
-                      (Bakhlo_household.Stock_flow.compute env.book ~measure ~tracked_coords
-                         ~liability_coords:(liability_coords measure) ~start:period.start_day
-                         ~stop:period.end_exclusive
-                      |> Result.map_error Bakhlo_household.Stock_flow.message))))
+  let* period = P.checked env t.report.preset t.report.period_offset in
+  let* report =
+    Bakhlo_household.Stock_flow.compute env.book ~measure ~tracked_coords ~liability_coords
+      ~start:period.start_day ~stop:period.end_exclusive
+    |> Result.map_error Bakhlo_household.Stock_flow.message
+  in
+  Ok (period, report)
 
 let help_form () =
   Frame.help_form ~title:"Stock–Flow / Help"
@@ -99,13 +104,12 @@ let content (env : Screen.env) (geometry : Screen.geometry) t =
            justified. Add support outside the TUI or choose other tracked coordinates."
         else "Review balance-view.tsv and boundary-presets.tsv."
       in
-      let wrap style text =
-        List.map (fun line -> (style, line)) (O.wrap_text ~width_of (max 1 (width - 6)) text)
-      in
       Frame.Block
         ( "Stock–Flow · Unavailable",
-          ((O.Heading, Ui_text.tr "Stock–Flow unavailable:") :: wrap O.Plain why)
-          @ wrap O.Chrome remedy )
+          (O.Heading, Ui_text.tr "Stock–Flow unavailable:")
+          :: List.concat_map
+               (Frame.wrapped ~width_of (width - 6))
+               [ (O.Plain, why); (O.Chrome, remedy) ] )
 
 let handle (env : Screen.env) geometry t input =
   let stay t = (t, Screen.Stay) in
@@ -147,8 +151,7 @@ let handle (env : Screen.env) geometry t input =
 let rows env geometry t = Frame.rows ~geometry t.frame (content env geometry t)
 
 let view env geometry t =
-  let overlay = match t.preview with Some _ -> t.preview | None -> t.help in
   P.view_of ~title:"Stock–Flow" ~geometry
     ~rows:(lazy (rows env geometry t))
-    overlay
+    (form t)
     ~footer:(if Option.is_some t.help then Frame.help_footer else Frame.footer)

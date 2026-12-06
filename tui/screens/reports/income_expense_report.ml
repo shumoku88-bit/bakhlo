@@ -3,7 +3,6 @@ module B = Bakhlo_household.Book
 module Day = Bakhlo_household.Day
 module IE = Bakhlo_household.Income_expense
 module O = Ui_render
-module A = Draft
 
 type period_preset = Period_window.preset = Month | Cycle | Previous_cycle | Year | All_time
 
@@ -93,6 +92,14 @@ let by_amount_desc (items : line_item list) =
 
 let signed book measure value =
   (if Z.sign value > 0 then "+" else "") ^ Book_display.format_money book measure value
+
+(* The lines the screen and the print share. *)
+let inactive_line (names : measure_summary list) =
+  "No activity in this window: "
+  ^ String.concat ", " (List.map (fun (ms : measure_summary) -> ms.measure) names)
+
+let unresolved_line book (date, locus, m, q) =
+  Printf.sprintf "  %s  %-20s  %s %s" date locus (Book_display.format_money book m q) m
 
 (* Proportional bar in the room that is left after the label and the exact
    amount. The amount is right-aligned and never clipped; when the room is too
@@ -220,11 +227,10 @@ let render_report_lines ~width ~width_of ~book ~report ~today ~comparison =
   in
   let totals_block (ms : measure_summary) =
     let m = ms.measure in
-    let prev = summary_of previous m in
-    let prev_full = summary_of previous_full m in
-    let prev_of pick = Option.map pick prev in
-    let full_of pick = Option.map pick prev_full in
-    let line label current previous_value full_value =
+    let line label pick =
+      let current = pick ms in
+      let previous_value = Option.map pick (summary_of previous m) in
+      let full_value = Option.map pick (summary_of previous_full m) in
       let amount = Book_display.format_money book m current ^ " " ^ m in
       let assemble detail = Printf.sprintf "  %-10s %14s   %s" label amount detail in
       let text =
@@ -257,15 +263,9 @@ let render_report_lines ~width ~width_of ~book ~report ~today ~comparison =
     in
     [
       (O.Heading, Printf.sprintf "Currency: %s" m);
-      line "Income" ms.total_income
-        (prev_of (fun (p : measure_summary) -> p.total_income))
-        (full_of (fun (p : measure_summary) -> p.total_income));
-      line "Expense" ms.total_expense
-        (prev_of (fun (p : measure_summary) -> p.total_expense))
-        (full_of (fun (p : measure_summary) -> p.total_expense));
-      line "Result" ms.net_savings
-        (prev_of (fun (p : measure_summary) -> p.net_savings))
-        (full_of (fun (p : measure_summary) -> p.net_savings));
+      line "Income" (fun s -> s.total_income);
+      line "Expense" (fun s -> s.total_expense);
+      line "Result" (fun s -> s.net_savings);
       ( O.Plain,
         Printf.sprintf "  split: Scheduled %s  |  other %s"
           (Book_display.format_money book m ms.scheduled_expense ^ " " ^ m)
@@ -300,16 +300,7 @@ let render_report_lines ~width ~width_of ~book ~report ~today ~comparison =
   let empty_lines =
     if active = [] then [ (O.Chrome, "  (no role-classified activity in this window)") ] else []
   in
-  let inactive_lines =
-    match inactive with
-    | [] -> []
-    | names ->
-        [
-          ( O.Chrome,
-            "No activity in this window: "
-            ^ String.concat ", " (List.map (fun (ms : measure_summary) -> ms.measure) names) );
-        ]
-  in
+  let inactive_lines = if inactive = [] then [] else [ (O.Chrome, inactive_line inactive) ] in
   let unresolved_lines =
     if report.unresolved_effects = [] then []
     else
@@ -317,12 +308,7 @@ let render_report_lines ~width ~width_of ~book ~report ~today ~comparison =
         (O.Status, "── Unresolved Role Effects ─────────────────────────────────────────");
         (O.Chrome, "Activity exists on accounts without an explicit accounting role:");
       ]
-      @ List.map
-          (fun (date, locus, m, q) ->
-            ( O.Plain,
-              Printf.sprintf "  %s  %-20s  %s %s" date locus (Book_display.format_money book m q) m
-            ))
-          report.unresolved_effects
+      @ List.map (fun u -> (O.Plain, unresolved_line book u)) report.unresolved_effects
   in
   header @ summaries_lines @ empty_lines @ inactive_lines @ unresolved_lines
 
@@ -385,25 +371,20 @@ let render_compare_lines ~width ~width_of ~book ~today ~reports =
     :: (O.Plain, "  " ^ O.pad ~width_of label_w "" ^ " " ^ String.concat " " header_cells)
     :: [ (O.Plain, "") ]
   in
-  let cell measure index (ms : measure_summary option) =
-    match ms with
-    | None -> "—"
-    | Some summary ->
-        let value =
-          match index with
-          | 0 -> summary.total_income
-          | 1 -> summary.total_expense
-          | 2 -> summary.scheduled_expense
-          | 3 -> summary.ordinary_expense
-          | _ -> summary.net_savings
-        in
-        Book_display.format_money book measure value
-  in
-  let row measure label index =
-    let cells = List.map (fun (_, r) -> cell measure index (summary_of measure r)) reports in
+  (* One answer across the windows: its label, then a cell per window. *)
+  let line label cells =
     ( O.Plain,
       "  " ^ O.pad ~width_of label_w label ^ " "
       ^ String.concat " " (List.map (O.pad_left ~width_of col_w) cells) )
+  in
+  let row measure label pick =
+    line label
+      (List.map
+         (fun (_, r) ->
+           match summary_of measure r with
+           | None -> "—"
+           | Some ms -> Book_display.format_money book measure (pick ms))
+         reports)
   in
   let block measure =
     if not (measure_active_in measure) then []
@@ -416,34 +397,29 @@ let render_compare_lines ~width ~width_of ~book ~today ~reports =
             | Some ms -> List.filteri (fun i _ -> i < 6) (by_amount_desc ms.expense_items))
         | [] -> []
       in
+      (* A window without the Locus leaves its cell blank. *)
       let locus_row (it : line_item) =
-        let cells =
-          List.map
-            (fun (_, (r : report)) ->
-              match summary_of measure r with
-              | None -> "—"
-              | Some ms ->
-                  let amount =
-                    List.fold_left
-                      (fun acc (candidate : line_item) ->
-                        if candidate.locus = it.locus then candidate.amount else acc)
-                      Z.zero ms.expense_items
-                  in
-                  if Z.equal amount Z.zero then ""
-                  else Book_display.format_money book measure amount)
-            reports
-        in
-        ( O.Plain,
-          "  " ^ O.pad ~width_of label_w it.label ^ " "
-          ^ String.concat " " (List.map (O.pad_left ~width_of col_w) cells) )
+        line it.label
+          (List.map
+             (fun (_, (r : report)) ->
+               match summary_of measure r with
+               | None -> "—"
+               | Some ms -> (
+                   match
+                     List.find_opt (fun (c : line_item) -> c.locus = it.locus) ms.expense_items
+                   with
+                   | Some c when not (Z.equal c.amount Z.zero) ->
+                       Book_display.format_money book measure c.amount
+                   | _ -> ""))
+             reports)
       in
       [
         (O.Heading, Printf.sprintf "  %s" measure);
-        row measure "Income" 0;
-        row measure "Expense" 1;
-        row measure "  Scheduled" 2;
-        row measure "  other" 3;
-        row measure "Result" 4;
+        row measure "Income" (fun ms -> ms.total_income);
+        row measure "Expense" (fun ms -> ms.total_expense);
+        row measure "  Scheduled" (fun ms -> ms.scheduled_expense);
+        row measure "  other" (fun ms -> ms.ordinary_expense);
+        row measure "Result" (fun ms -> ms.net_savings);
         (O.Chrome, "  top expense Loci");
       ]
       @ List.map locus_row top_loci
@@ -452,47 +428,33 @@ let render_compare_lines ~width ~width_of ~book ~today ~reports =
   header @ List.concat_map block measures
 
 let print_summary ~book ~report =
-  let lines = ref [] in
-  let add s = lines := s :: !lines in
-  add (Printf.sprintf "Income & Expense Report - %s" report.period.label);
-  add
-    (Printf.sprintf "Period: %s through %s (exclusive)" report.period.start_day
-       report.period.end_exclusive);
-  add "============================================================";
   let active, inactive = split_measures report.summaries in
-  List.iter
-    (fun (ms : measure_summary) ->
-      let m = ms.measure in
-      let fmt q = Book_display.format_money book m q ^ " " ^ m in
-      add "";
-      add (Printf.sprintf "Currency: %s" m);
-      add (Printf.sprintf "Income:  %s" (fmt ms.total_income));
-      add (Printf.sprintf "Expense: %s" (fmt ms.total_expense));
-      add (Printf.sprintf "  Scheduled: %s" (fmt ms.scheduled_expense));
-      add (Printf.sprintf "  other:     %s" (fmt ms.ordinary_expense));
-      add (Printf.sprintf "Result:  %s" (fmt ms.net_savings));
-      if ms.expense_items <> [] then
-        List.iter
-          (fun (it : line_item) -> add (Printf.sprintf "  %-28s  %16s" it.label (fmt it.amount)))
-          (by_amount_desc ms.expense_items);
-      if ms.income_items <> [] then
-        List.iter
-          (fun (it : line_item) -> add (Printf.sprintf "  +%-27s  %16s" it.label (fmt it.amount)))
-          (by_amount_desc ms.income_items))
-    active;
-  if active = [] then add "  (no role-classified activity in this window)";
-  (match inactive with
-  | [] -> ()
-  | names ->
-      add
-        ("No activity in this window: "
-        ^ String.concat ", " (List.map (fun (ms : measure_summary) -> ms.measure) names)));
-  if report.unresolved_effects <> [] then begin
-    add "";
-    add "--- Unresolved Role Effects ---";
-    List.iter
-      (fun (date, locus, m, q) ->
-        add (Printf.sprintf "  %s  %-20s  %s %s" date locus (Book_display.format_money book m q) m))
-      report.unresolved_effects
-  end;
-  List.rev !lines
+  let measure (ms : measure_summary) =
+    let fmt q = Book_display.format_money book ms.measure q ^ " " ^ ms.measure in
+    let item format (it : line_item) = Printf.sprintf format it.label (fmt it.amount) in
+    [
+      "";
+      Printf.sprintf "Currency: %s" ms.measure;
+      Printf.sprintf "Income:  %s" (fmt ms.total_income);
+      Printf.sprintf "Expense: %s" (fmt ms.total_expense);
+      Printf.sprintf "  Scheduled: %s" (fmt ms.scheduled_expense);
+      Printf.sprintf "  other:     %s" (fmt ms.ordinary_expense);
+      Printf.sprintf "Result:  %s" (fmt ms.net_savings);
+    ]
+    @ List.map (item "  %-28s  %16s") (by_amount_desc ms.expense_items)
+    @ List.map (item "  +%-27s  %16s") (by_amount_desc ms.income_items)
+  in
+  [
+    Printf.sprintf "Income & Expense Report - %s" report.period.label;
+    Printf.sprintf "Period: %s through %s (exclusive)" report.period.start_day
+      report.period.end_exclusive;
+    String.make 60 '=';
+  ]
+  @ List.concat_map measure active
+  @ (if active = [] then [ "  (no role-classified activity in this window)" ] else [])
+  @ (if inactive = [] then [] else [ inactive_line inactive ])
+  @
+  if report.unresolved_effects = [] then []
+  else
+    "" :: "--- Unresolved Role Effects ---"
+    :: List.map (unresolved_line book) report.unresolved_effects

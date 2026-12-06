@@ -27,6 +27,9 @@ and what ran with its result in `docs/VERIFICATION.md`, never here.
   use cleverness delicately: it removes something (repetition, cases) and, once
   understood, looks obvious rather than impressive. `household/amount.ml` (rewritten
   that day) shows it.
+- User decision (2026-12-06): a shared part is a small question (`too_small`, `unread`,
+  `date`); each caller writes the order of its checks and their words top to bottom. A
+  helper with many labelled arguments, or a result type made up for it, reads as heavy.
 - User decision (2026-12-05): where the plain form is slower, speed wins. Time a rewrite
   against the version before it at about 109,500 entries (or the size the screen really
   meets); slower beyond the noise (about 5%) means the faster form, with a short comment

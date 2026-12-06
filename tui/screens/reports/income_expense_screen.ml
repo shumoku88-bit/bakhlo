@@ -37,7 +37,7 @@ let enter t =
   { t with frame = Frame.create; table = false; picker = None; help = None; preview = None }
 
 let modal t = Option.is_some t.preview || Option.is_some t.help || Option.is_some t.picker
-let form t = match t.preview with Some f -> Some f | None -> t.help
+let form t = match t.preview with Some _ -> t.preview | None -> t.help
 let preset t = t.report.preset
 let scroll t = t.frame.Frame.scroll
 let table t = t.table
@@ -86,9 +86,8 @@ let table_reports (env : Screen.env) t (current : IncExp.period) (rep : IncExp.r
         match P.checked env t.report.preset offset with
         | Error _ -> acc
         | Ok period ->
-            if same_window period current then
-              collect (remaining - 1) (offset - 1) ((period, rep) :: acc)
-            else collect (remaining - 1) (offset - 1) ((period, report env period) :: acc)
+            let shown = if same_window period current then rep else report env period in
+            collect (remaining - 1) (offset - 1) ((period, shown) :: acc)
     in
     collect 6 t.report.period_offset []
 
@@ -143,14 +142,7 @@ let content (env : Screen.env) (geometry : Screen.geometry) t =
   let width, _ = geometry.content in
   let width_of = geometry.width_of in
   match P.checked env t.report.preset t.report.period_offset with
-  | Error why ->
-      Frame.Block
-        ( "Income & Expense · Period Unavailable",
-          [
-            (Ui_render.Heading, Ui_text.tr "Report period unavailable:");
-            (Ui_render.Plain, why);
-            (Ui_render.Chrome, "Supply an explicit boundary-presets.tsv or choose Month / Year.");
-          ] )
+  | Error why -> Frame.Block ("Income & Expense · Period Unavailable", P.unavailable why)
   | Ok period ->
       let rep = report env period in
       if t.table then
@@ -258,11 +250,10 @@ let handle (env : Screen.env) geometry t input =
 let rows env geometry t = Frame.rows ~geometry t.frame (content env geometry t)
 
 let view env (geometry : Screen.geometry) t =
-  let overlay = match t.preview with Some _ -> t.preview | None -> t.help in
   let view =
     P.view_of ~title:"Income & Expense" ~geometry
       ~rows:(lazy (rows env geometry t))
-      overlay
+      (form t)
       ~footer:
         (if Option.is_some t.help then Frame.help_footer
          else
