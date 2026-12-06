@@ -24,6 +24,7 @@ let base_revision t = t.base_revision
 let day t = Flow.text t.flow "date"
 let is_preview t = t.flow.preview
 let edit t = { t with flow = Flow.edit t.flow }
+let notice t text = Updated { t with flow = Flow.with_notice t.flow text }
 let stopped = "Writes stopped; date retained."
 
 let dimensions (width, height) =
@@ -38,6 +39,14 @@ let review_rows t =
     "Only the occurrence date changes.";
   ]
 
+(* The date typed: a real one opens the Preview. *)
+let submitted ~blocked t =
+  if blocked then notice t stopped
+  else
+    match Flow.date (day t) with
+    | Some day -> Updated { t with flow = Flow.open_preview (Flow.with_text t.flow "date" day) }
+    | None -> notice t "Enter a real Gregorian date."
+
 let handle ~blocked ~dimensions ~width_of t input =
   let flow, view = Flow.review ~dimensions ~width_of (review_rows t) t.flow in
   let t = { t with flow } in
@@ -45,26 +54,20 @@ let handle ~blocked ~dimensions ~width_of t input =
   | `Key (`ASCII ('q' | 'Q'), []) -> Closed
   | `Key (`Escape, []) -> if is_preview t then Updated (edit t) else Closed
   | _ when not (is_preview t) -> (
-      match Flow.submit_date ~blocked ~stopped flow input with
-      | `Cancel -> Closed
-      | `Flow flow -> Updated { t with flow })
+      match Form.handle_input flow.form input with
+      | Form.Cancel -> Closed
+      | Form.Updated form -> Updated { t with flow = { flow with form } }
+      | Form.Submit form -> submitted ~blocked { t with flow = { flow with form } })
   | `Key (`ASCII ('e' | 'E'), []) -> Updated (edit t)
   | _ when Flow.review_key input -> Updated { t with flow = Flow.scroll view input flow }
-  | `Key (`Enter, []) -> (
-      match
-        Flow.ready ~blocked ~stopped ~smallest:(46, 14)
-          ~enlarge:"Enlarge terminal to review the date and target before Publish."
-          ~unread:"Review to the end before Publish." ~dimensions view
-      with
-      | Error notice -> Updated { t with flow = Flow.with_notice flow notice }
-      | Ok () ->
-          Publish
-            ( {
-                Bakhlo_household.Record.entry = { t.target with day = day t };
-                replace = true;
-                plan = None;
-              },
-              t.base_revision ))
+  | `Key (`Enter, []) ->
+      if blocked then notice t stopped
+      else if Flow.too_small ~least:(46, 14) dimensions view then
+        notice t "Enlarge terminal to review the date and target before Publish."
+      else if Flow.unread view then notice t "Review to the end before Publish."
+      else
+        let entry = { t.target with day = day t } in
+        Publish ({ Bakhlo_household.Record.entry; replace = true; plan = None }, t.base_revision)
   | _ -> Updated t
 
 let footer t =

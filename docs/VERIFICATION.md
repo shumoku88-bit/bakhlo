@@ -11,6 +11,19 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Edit_flow asks small questions (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The date correction, Scheduled cancellation and reversal sessions, now writing their own
+  checks in order, were driven beside their versions from before `Edit_flow` (`cbcde84^`
+  and `9391ba8^`) with the same random keys as the two entries below: three seeds of
+  20,000 rounds of all three, 1,959,416 answers, 10,362 publications, 0 differences.
+  Making `too_small` refuse at exactly the tall height gave 532 differences in 654,580.
+- Not timed again: the same computations as the version timed below, in the same order.
+- Lines: the three sessions and `Edit_flow` 371 (372 before this change, 363 before
+  `Edit_flow`).
+- CI for `9391ba8` passed.
+
 ## Edit_flow in the reversal session (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

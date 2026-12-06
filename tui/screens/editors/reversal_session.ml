@@ -31,6 +31,7 @@ let base_revision t = t.base_revision
 let day t = Flow.text t.flow "date"
 let edit t = { t with flow = Flow.edit t.flow }
 let with_publish_error = edit
+let notice t text = Updated { t with flow = Flow.with_notice t.flow text }
 let stopped = "Writes stopped; draft retained."
 
 let dimensions (width, height) =
@@ -58,6 +59,16 @@ let review_rows t =
   @ [ ""; "Inverse postings:" ]
   @ List.map (posting t true) t.target.effects
 
+(* The date typed: a real one opens the Preview, on Publish. *)
+let submitted ~blocked t =
+  if blocked then notice t stopped
+  else
+    match Flow.date (day t) with
+    | Some day ->
+        let flow = Flow.open_preview (Flow.with_text t.flow "date" day) in
+        Updated { t with flow; action = 0 }
+    | None -> notice t "Enter a real Gregorian date."
+
 let handle ~blocked ~dimensions ~width_of t input =
   let flow, view = Flow.review ~dimensions ~width_of (review_rows t) t.flow in
   let t = { t with flow } in
@@ -65,9 +76,10 @@ let handle ~blocked ~dimensions ~width_of t input =
   | `Key (`ASCII ('q' | 'Q'), []) -> Closed
   | `Key (`Escape, []) -> if is_preview t then Updated (edit t) else Closed
   | _ when not (is_preview t) -> (
-      match Flow.submit_date ~blocked ~stopped flow input with
-      | `Cancel -> Closed
-      | `Flow flow -> Updated { t with flow; action = (if flow.preview then 0 else t.action) })
+      match Form.handle_input flow.form input with
+      | Form.Cancel -> Closed
+      | Form.Updated form -> Updated { t with flow = { flow with form } }
+      | Form.Submit form -> submitted ~blocked { t with flow = { flow with form } })
   | `Key (`ASCII ('e' | 'E'), []) -> Updated (edit t)
   | `Key ((`Tab | `Arrow `Right), []) -> Updated { t with action = (t.action + 1) mod 3 }
   | `Key (`Tab, [ `Shift ]) | `Key (`Arrow `Left, []) ->
@@ -76,14 +88,12 @@ let handle ~blocked ~dimensions ~width_of t input =
   | _ when Flow.review_key input -> Updated { t with flow = Flow.scroll view input flow }
   | `Key (`Enter, []) when t.action = 1 -> Updated (edit t)
   | `Key (`Enter, []) when t.action = 2 -> Closed
-  | `Key (`Enter, []) -> (
-      match
-        Flow.ready ~blocked ~stopped ~smallest:(32, 12) ~tall:16
-          ~enlarge:"Enlarge terminal to review." ~unread:"Review to the end before Publish."
-          ~dimensions view
-      with
-      | Error notice -> Updated { t with flow = Flow.with_notice flow notice }
-      | Ok () -> Publish (t.target.id, day t, t.base_revision))
+  | `Key (`Enter, []) ->
+      if blocked then notice t stopped
+      else if Flow.too_small ~least:(32, 12) ~tall:16 dimensions view then
+        notice t "Enlarge terminal to review."
+      else if Flow.unread view then notice t "Review to the end before Publish."
+      else Publish (t.target.id, day t, t.base_revision)
   | _ -> Updated t
 
 let footer t =

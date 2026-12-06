@@ -32,6 +32,7 @@ let day t = Flow.text t.flow "date"
 let is_preview t = t.flow.preview
 let with_publish_error t = { t with cancel_selected = false }
 let edit t = { t with flow = Flow.edit t.flow; cancel_selected = false }
+let notice t text = Updated { t with flow = Flow.with_notice t.flow text }
 let stopped = "Writes stopped; cancellation retained."
 
 let dimensions (width, height) =
@@ -42,29 +43,37 @@ let review_rows t =
   [ "Cancel on: " ^ day t; "Retirement keeps history; no deletion."; "" ]
   @ Book_detail.plan_lines t.book t.target
 
+(* The date typed: a real one opens the Preview, on Keep. *)
+let submitted ~blocked t =
+  if blocked then notice t stopped
+  else
+    match Flow.date (day t) with
+    | Some day ->
+        let flow = Flow.open_preview (Flow.with_text t.flow "date" day) in
+        Updated { t with flow; cancel_selected = false }
+    | None -> notice t "Enter a real Gregorian date."
+
 let handle ~blocked ~dimensions ~width_of t input =
   let flow, view = Flow.review ~dimensions ~width_of (review_rows t) t.flow in
   let t = { t with flow } in
   match input with
   | `Key ((`Escape | `ASCII 'q' | `ASCII 'Q'), []) -> Closed
   | _ when not (is_preview t) -> (
-      (* The choice is Keep whenever the form is open, so the Preview opens on Keep. *)
-      match Flow.submit_date ~blocked ~stopped flow input with
-      | `Cancel -> Closed
-      | `Flow flow -> Updated { t with flow })
+      match Form.handle_input flow.form input with
+      | Form.Cancel -> Closed
+      | Form.Updated form -> Updated { t with flow = { flow with form } }
+      | Form.Submit form -> submitted ~blocked { t with flow = { flow with form } })
   | `Key (`ASCII ('e' | 'E'), []) -> Updated (edit t)
   | `Key ((`Tab | `Arrow `Left | `Arrow `Right), []) | `Key (`Tab, [ `Shift ]) ->
       Updated { t with cancel_selected = not t.cancel_selected }
   | _ when Flow.review_key input -> Updated { t with flow = Flow.scroll view input flow }
   | `Key (`Enter, []) when not t.cancel_selected -> Closed
-  | `Key (`Enter, []) -> (
-      match
-        Flow.ready ~blocked ~stopped ~smallest:(46, 14) ~tall:16
-          ~enlarge:"Enlarge terminal to review the Scheduled effects."
-          ~unread:"Review to the end before cancelling." ~dimensions view
-      with
-      | Error notice -> Updated { t with flow = Flow.with_notice flow notice }
-      | Ok () -> Publish (t.target.id, day t, t.base_revision))
+  | `Key (`Enter, []) ->
+      if blocked then notice t stopped
+      else if Flow.too_small ~least:(46, 14) ~tall:16 dimensions view then
+        notice t "Enlarge terminal to review the Scheduled effects."
+      else if Flow.unread view then notice t "Review to the end before cancelling."
+      else Publish (t.target.id, day t, t.base_revision)
   | _ -> Updated t
 
 let footer t =
