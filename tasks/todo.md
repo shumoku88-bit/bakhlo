@@ -28,7 +28,6 @@
 変わるときは先に聞く。コミットの件名は`Finish <path>`、済んだら行を消す。
 済んだもの：`household/amount.ml`（`53255fd`）と`Finish`の件名のコミット。内側（household）から外側（tui）へ、小さいものから。
 
-- `cli/command_line.ml(i)`（156行）、`cli/scheduled_coverage.ml(i)`（284行）、`cli/pace.ml(i)`（351行）
 - `cli/line_commands.ml(i)`（1,860行）
 - テスト：`test/`、`cli/test/`（4,824行）
 - `tui/`（41,959行）：着いたら層ごとに分けてここへ並べる。`kit`（1,525）→`book`（647）→`protocol`（327）→

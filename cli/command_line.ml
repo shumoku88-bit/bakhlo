@@ -92,24 +92,27 @@ let main ?screens () =
   let help = match screens with None -> help | Some _ -> help_saying "open the screens (TUI)" in
   try
     match Array.to_list Sys.argv with
-    | [ _; "--book"; path ] -> (
-        match screens with
-        | Some screens -> screens path
-        | None ->
-            ignore (Line_commands.run Line_commands.terminal `Pace (F.load path) ~today:(today ()));
+    | _ :: "--book" :: path :: words -> (
+        let run command =
+          ignore (Line_commands.run Line_commands.terminal command (F.load path) ~today:(today ()))
+        in
+        match (words, screens) with
+        | [], Some screens -> screens path
+        | [], None ->
+            run `Pace;
             print_newline ();
-            print_string help)
-    | _ :: "--book" :: path :: words when line_command words <> None ->
-        let command = Option.get (line_command words) in
-        ignore (Line_commands.run Line_commands.terminal command (F.load path) ~today:(today ()))
-    | [ _; "--book"; _; "help" ] -> print_string help
+            print_string help
+        | _ -> (
+            match line_command words with
+            | Some command -> run command
+            | None when words = [ "help" ] -> print_string help
+            | None ->
+                prerr_endline ("Unknown command: bk " ^ String.concat " " words);
+                prerr_string help;
+                exit 2))
     | [ _; "--commands" ] ->
         (* For Tab completion (tools/bk-completion.bash): each command's words. *)
         List.iter (fun (words, _, _) -> print_endline (String.concat " " words)) commands
-    | _ :: "--book" :: _ :: words ->
-        prerr_endline ("Unknown command: bk " ^ String.concat " " words);
-        prerr_string help;
-        exit 2
     | [ _; "--check"; path ] ->
         ignore (F.load path);
         print_endline "PASS: household book admitted (no payload output)."
@@ -128,8 +131,7 @@ let main ?screens () =
            FRESH_FILE";
         exit 2
   with
-  | F.Refused why when Array.length Sys.argv > 1 && List.mem Sys.argv.(1) [ "--restore-copy-from" ]
-    ->
+  | F.Refused why when Array.length Sys.argv > 1 && Sys.argv.(1) = "--restore-copy-from" ->
       prerr_endline ("Recovery refused: " ^ why ^ "; no automatic adoption or retry.");
       exit 1
   | F.Refused _ | Unix.Unix_error _ | Sys_error _ ->

@@ -21,6 +21,9 @@ let loci text =
   then Some xs
   else None
 
+(* Two rules watch the same plans when their signed-Locus shapes are equal. *)
+let same_shape a b = a.negative = b.negative && a.positive = b.positive
+
 let decode_row row =
   match String.split_on_char '\t' row with
   | [ name; anchor; every; negative; positive ]
@@ -50,11 +53,7 @@ let of_string text =
       let rec unique = function
         | [] -> true
         | r :: rest ->
-            (not
-               (List.exists
-                  (fun o -> o.name = r.name || (o.negative = r.negative && o.positive = r.positive))
-                  rest))
-            && unique rest
+            (not (List.exists (fun o -> o.name = r.name || same_shape o r) rest)) && unique rest
       in
       if unique rules then Ok rules
       else Error "Scheduled coverage config repeats a plan name or shape."
@@ -93,20 +92,18 @@ type row = { rule : rule; cells : cell list; first_missing : string option }
 
 let month_text index = Printf.sprintf "%04d-%02d" (index / 12) ((index mod 12) + 1)
 
-let row_before a b =
-  match (a.rule.every_months, b.rule.every_months) with
-  | 0, 0 -> a.rule.name <= b.rule.name
-  | 0, _ -> false
-  | _, 0 -> true
-  | x, y when x = y -> a.rule.name <= b.rule.name
-  | x, y -> x < y
+(* Cadence ascending, undecided (0) last, then name. *)
+let row_order a b =
+  let cadence r = if r.rule.every_months = 0 then max_int else r.rule.every_months in
+  match Int.compare (cadence a) (cadence b) with
+  | 0 -> String.compare a.rule.name b.rule.name
+  | order -> order
 
 let project rules ~plans ~today ~months =
   match month_index today with
   | None -> Error "Scheduled coverage observation must be a real YYYY-MM-DD date."
   | Some first ->
-      let is_open (p : B.plan) = p.paid_by = None && p.cancelled_on = None in
-      let open_plans = List.filter is_open plans
+      let open_plans = List.filter B.plan_is_open plans
       and completed = List.filter (fun (p : B.plan) -> p.paid_by <> None) plans in
       let days rule plans index =
         List.sort String.compare
@@ -132,7 +129,7 @@ let project rules ~plans ~today ~months =
         { rule; cells; first_missing = Option.map (fun c -> c.month) (List.find_opt missing cells) }
       in
       let rows = List.map row rules in
-      let ordered = List.stable_sort (fun a b -> if row_before a b then -1 else 1) rows in
+      let ordered = List.stable_sort row_order rows in
       Ok (List.map month_text indices, ordered)
 
 let cadence_label = function
@@ -160,10 +157,9 @@ let month_label month =
   | exception Invalid_argument _ -> month
 
 let plans_for rule plans =
-  List.filter
-    (fun (p : B.plan) -> p.paid_by = None && p.cancelled_on = None && matches rule p)
-    plans
-  |> List.stable_sort (fun (a : B.plan) (b : B.plan) -> compare (a.day, a.id) (b.day, b.id))
+  List.filter (fun p -> B.plan_is_open p && matches rule p) plans
+  |> List.stable_sort (fun (a : B.plan) (b : B.plan) ->
+      match String.compare a.day b.day with 0 -> String.compare a.id b.id | order -> order)
 
 let rule_for (p : B.plan) ~months =
   let negative = signed p (fun s -> s < 0) and positive = signed p (fun s -> s > 0) in
@@ -179,8 +175,6 @@ let rule_for (p : B.plan) ~months =
         negative;
         positive;
       }
-
-let same_shape a b = a.negative = b.negative && a.positive = b.positive
 
 let upsert rules rule =
   match List.find_opt (same_shape rule) rules with

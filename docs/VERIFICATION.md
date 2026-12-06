@@ -11,6 +11,27 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish cli/command_line, scheduled_coverage and pace (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old (HEAD) and new `cli/bakhlo.exe` and TUI binaries ran 19 argument lists on a copy
+  of `examples/book.txt` (plain, help, an unknown command, `bal`, `find`, `last 3`, `pace
+  if 500`, `plans`, `r` with no input, a missing book, `--commands`, `--check`, a refused
+  `--restore-copy-from`, a bare `--book`; the TUI skipping the two that open the screens):
+  the same output and exit codes (10 exit 0, 4 exit 1, 5 exit 2 on the cli).
+- Throwaway programs compared the old and new code: `Scheduled_coverage` (`of_string`,
+  `project`, `plans_for`, `rule_for`, `upsert`, `to_string`) on 40,000 random rule files
+  and plan lists, 458,093 answers; `Pace.format_pace_error` on 11 reasons and
+  `Pace.resolve_date` on 300,000 typed dates, 300,011 answers; 0 differences. Reversing
+  the name order of coverage rows gave 11,830 differences; matching the month or the day
+  instead of both gave 2,043.
+- Timing, medians of 11 in three runs (old against new): coverage `project` with 10
+  rules, 300 plans and 12 months 7.22, 7.43, 7.15 against 7.31, 7.42, 7.14 ms;
+  `plans_for` for the 10 rules 183, 180, 177 against 174, 174, 169 us; `resolve_date`
+  25 days ahead 28.2, 28.1, 28.3 against 28.4, 28.1, 28.4 us; `format_pace_error` 18 or
+  19 against 10 or 11 ns.
+- CI for `16b3145` passed.
+
 ## Finish the small cli/ files (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0); `config` (file I/O) and

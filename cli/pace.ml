@@ -21,6 +21,8 @@ module B = Bakhlo_household.Book
 module Day = Bakhlo_household.Day
 module Period = Bakhlo_household.Period
 
+let ( let* ) = Result.bind
+
 let config_lines text =
   String.split_on_char '\n' text
   |> List.filter (fun line ->
@@ -71,34 +73,32 @@ let pool_of ~config ~measure =
         | Ok loci -> Ok (List.map (fun locus -> { B.locus; measure }) loci)))
 
 let format_pace_error why =
-  let coordinate () =
+  let balance label =
     match String.split_on_char ':' why with
-    | [ _; locus; measure ] -> Some (locus ^ " " ^ measure)
-    | _ -> None
+    | [ _; locus; measure ] -> label ^ ": " ^ locus ^ " " ^ measure
+    | _ -> label ^ "."
   in
-  let balance label = match coordinate () with Some c -> label ^ ": " ^ c | None -> label ^ "." in
-  if String.starts_with ~prefix:"daily-pace-balance-amount-unknown:" why then
-    balance "Pool locus balance is unknown"
-  else if String.starts_with ~prefix:"daily-pace-balance-support-unknown:" why then
-    balance "Pool locus balance support is unknown"
-  else if String.equal why "daily-pace-non-positive-horizon" then
-    "Period end must be after observation date."
-  else if String.equal why "daily-pace-duplicate-coordinate" then
-    "Duplicate coordinate in Daily Pace pool."
-  else if String.equal why "daily-pace-pool-measure-mismatch" then
-    "Daily Pace pool contains mixed Measures."
-  else if String.equal why "unknown-measure" then "Unknown Measure in Daily Pace pool."
-  else why
+  match why with
+  | _ when String.starts_with ~prefix:"daily-pace-balance-amount-unknown:" why ->
+      balance "Pool locus balance is unknown"
+  | _ when String.starts_with ~prefix:"daily-pace-balance-support-unknown:" why ->
+      balance "Pool locus balance support is unknown"
+  | "daily-pace-non-positive-horizon" -> "Period end must be after observation date."
+  | "daily-pace-duplicate-coordinate" -> "Duplicate coordinate in Daily Pace pool."
+  | "daily-pace-pool-measure-mismatch" -> "Daily Pace pool contains mixed Measures."
+  | "unknown-measure" -> "Unknown Measure in Daily Pace pool."
+  | _ -> why
 
 let today ~book ~measure ~today ~config =
-  Result.bind (pool_of ~config ~measure) (fun pool ->
-      Result.bind (window_of ~config ~today) (fun (start_day, end_exclusive) ->
-          Result.map
-            (fun p -> (p, start_day, end_exclusive))
-            (Result.map_error format_pace_error
-               (B.daily_pace book ~measure ~pool ~observed_at:today ~end_exclusive))))
+  let* pool = pool_of ~config ~measure in
+  let* start_day, end_exclusive = window_of ~config ~today in
+  let* p =
+    Result.map_error format_pace_error
+      (B.daily_pace book ~measure ~pool ~observed_at:today ~end_exclusive)
+  in
+  Ok (p, start_day, end_exclusive)
 
-(* What-if: [+] is an income, [-] or no sign a purchase. *)
+(* What-if: today's pace after one purchase or income. *)
 type projection = {
   current_per_day : Z.t;
   projected_per_day : Z.t;
@@ -183,9 +183,7 @@ let unit_quanta book measure =
 
 let amount ~book (p : B.daily_pace) label text =
   if String.length text > 18 || not (digits text) then
-    Error
-      (label ^ " accepts nonnegative " ^ String.uppercase_ascii p.measure
-     ^ " digits only (up to 18).")
+    Error (label ^ " accepts nonnegative " ^ unit_name p ^ " digits only (up to 18).")
   else if text = "" then Error ("Invalid " ^ label ^ ".")
   else Result.map (Z.mul (Z.of_string text)) (unit_quanta book p.measure)
 
@@ -194,10 +192,8 @@ let available_after ~book (p : B.daily_pace) purchase =
   else Result.map (Z.sub p.available_through_end) (amount ~book p "Spend today" purchase)
 
 let target_amount ~book (p : B.daily_pace) target =
-  if target = "" then
-    Error
-      ("Enter a nonnegative target " ^ String.uppercase_ascii p.measure ^ "/day (up to 18 digits).")
-  else amount ~book p ("Target " ^ String.uppercase_ascii p.measure ^ "/day") target
+  if target = "" then Error ("Enter a nonnegative target " ^ unit_name p ^ "/day (up to 18 digits).")
+  else amount ~book p ("Target " ^ unit_name p ^ "/day") target
 
 let day_number text = Result.value ~default:0 (Day.index text)
 let shift day n = match Day.shift_days day n with Ok d -> Some d | Error _ -> None
@@ -211,19 +207,16 @@ let resolve_date (p : B.daily_pace) text =
       int_of_string_opt value
     else None
   in
-  let month, day =
-    match String.split_on_char '-' text with
-    | [ day ] -> (Some None, part day)
-    | [ month; day ] -> (Option.map Option.some (part month), part day)
-    | _ -> (None, None)
+  (* Whether a date's month and day are the ones typed (the day alone: any month). *)
+  let typed =
+    match List.map part (String.split_on_char '-' text) with
+    | [ Some day ] -> Some (fun (_, _, d) -> d = day)
+    | [ Some month; Some day ] -> Some (fun (_, m, d) -> m = month && d = day)
+    | _ -> None
   in
-  match (month, day) with
-  | Some month, Some day ->
-      let fits date =
-        match Day.parts date with
-        | Ok (_, m, d) -> d = day && Option.fold ~none:true ~some:(( = ) m) month
-        | Error _ -> false
-      in
+  match typed with
+  | Some typed ->
+      let fits date = match Day.parts date with Ok parts -> typed parts | Error _ -> false in
       let rec find offset =
         if offset >= p.remaining_days - 1 then
           Error
@@ -235,9 +228,7 @@ let resolve_date (p : B.daily_pace) text =
           | _ -> find (offset + 1)
       in
       find 0
-  | _ -> Ok text
-
-let ( let* ) = Result.bind
+  | None -> Ok text
 
 let plan ~book (p : B.daily_pace) ~target ~date ~purchase =
   let* available = available_after ~book p purchase in
