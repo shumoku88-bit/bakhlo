@@ -679,6 +679,37 @@ let self_check ~width_of () =
   require (Act.selected_locus ~ctx restored = before_locus) "returned-preserves-locus";
   require (Act.selected_entry ~ctx restored = before_entry) "returned-preserves-entry";
 
+  (* 15b. A Locus that left the window resets to all Loci and says so; a Locus that
+     moved in the list stays selected. *)
+  let only keep =
+    List.fold_left
+      (fun b (e : B.entry) -> if keep e then get (B.put_entry b ~replace:false e ~plan:None) else b)
+      (get (B.read fixture))
+      (B.entries book)
+  in
+  let touches (e : B.entry) =
+    List.exists (fun (p : B.posting) -> Some p.locus = before_locus) e.effects
+  in
+  let without = only (fun e -> not (touches e)) in
+  let gone, notice = Act.returned_from_detail ~before_book:book ~after_book:without ws_locus in
+  require (Act.selected_locus ~ctx:(make_ctx without) gone = None) "returned-locus-gone-resets";
+  require
+    (notice = "Selected Locus is no longer in scope; showing all loci.")
+    "returned-locus-gone-says-so";
+  let moved_book =
+    List.fold_left
+      (fun b (e : B.entry) -> get (B.put_entry b ~replace:false e ~plan:None))
+      (add_entry
+         (get (B.read fixture))
+         ~day:"2026-10-01" ~memo:"Odds and ends" ~locus1:"expenses:unfiled" ~amt1:(-300)
+         ~locus2:"expenses:rent" ~amt2:300)
+      (B.entries book)
+  in
+  let moved, _ = Act.returned_from_detail ~before_book:book ~after_book:moved_book ws_locus in
+  require
+    (Act.selected_locus ~ctx:(make_ctx moved_book) moved = before_locus)
+    "returned-locus-moved-stays";
+
   (* 16. Record_browser shares Actual and Scheduled rows; day/locus filters run
      even when the text query is empty, and text search still covers ID, memo
      and Locus label. *)

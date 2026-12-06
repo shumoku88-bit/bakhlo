@@ -311,7 +311,8 @@ let returned_from_detail ~before_book ~after_book t =
       let ctx = { book = after_book; scope; warning = None } in
       let before = { book = before_book; scope; warning = None } in
       let locus = selected_locus ~ctx:before t in
-      let loci = loci_in_scope ~ctx:before in
+      (* The Loci of the book after the change: a Locus may leave, or move in the list. *)
+      let loci = loci_in_scope ~ctx in
       let locus_row =
         match locus with
         | None -> 0
@@ -339,7 +340,8 @@ let returned_from_detail ~before_book ~after_book t =
       | None ->
           let fresh = clamp_state ~ctx { base with detail_scroll = 0 } in
           let notice =
-            "Selected Event no longer matches this list; selection moved to the nearest row."
+            if base.notice <> "" then base.notice
+            else "Selected Event no longer matches this list; selection moved to the nearest row."
           in
           ({ fresh with notice }, notice))
 

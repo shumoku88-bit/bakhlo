@@ -11,6 +11,18 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Actual keeps its Locus across a publication (2026-12-06)
+
+- moko asked for the fix of the issue noted under "Finish tui/screens/actual".
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- Two checks added to the Actual workspace checks: a Locus whose entries left the
+  window resets to all Loci with "Selected Locus is no longer in scope; showing all
+  loci." (the notice the Event notice used to replace), and a Locus that moved in the
+  list because a new entry brought an earlier one stays selected. Both fail on the
+  previous code (returned-locus-gone-says-so; returned-locus-moved-stays, where the
+  selection moved from assets:cash to expenses:unfiled) and pass now.
+- CI for `91e04a1` passed.
+
 ## Finish tui/screens/actual (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
