@@ -298,11 +298,8 @@ let handle (env : Screen.env) (geometry : Screen.geometry) t input =
       | Some ((`Tab | `ASCII 'w'), []) | Some (`Tab, [ `Shift ]) ->
           stay { t with pane = (if detail then List_pane else Detail_pane); scroll = 0 }
       | Some ((`Enter | `ASCII 'i'), []) -> stay { t with pane = Detail_pane; scroll = 0 }
-      | Some (((`ASCII ('j' | 'k') | `Arrow (`Up | `Down)) as k), []) ->
-          let delta = Ui_input.motion_delta ~page k in
-          if detail then stay { t with scroll = max 0 (t.scroll + delta) }
-          else stay (move env t delta)
-      | Some ((`Page _ as k), []) | Some ((`ASCII ('u' | 'd') as k), [ `Ctrl ]) ->
+      | Some (((`ASCII ('j' | 'k') | `Arrow (`Up | `Down) | `Page _) as k), [])
+      | Some ((`ASCII ('u' | 'd') as k), [ `Ctrl ]) ->
           let delta = Ui_input.motion_delta ~page k in
           if detail then stay { t with scroll = max 0 (t.scroll + delta) }
           else stay (move env t delta)

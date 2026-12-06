@@ -11,6 +11,23 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/attention (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old and new Attention screens were driven side by side: 20,000 runs per seed over
+  random books (up to 30 entries, some touching suspense, nets zero or not) and up to 8
+  matters (no due, undetermined, past, today, future), 40 steps each of random keys, form
+  text, Due choices (0 to 3), stopped writes, terminal sizes and saves that succeed or
+  fail, comparing state, request, drawn rows, footer, overlay and caret after every step
+  (without sharing). Three seeds, 2,400,000 steps, 16,920 saves (seed 1: 1,694 resolved,
+  1,696 dropped, 1,085 added), 0 differences. The newest instead of the oldest suspense
+  entry gave 234,373 differences in 800,000; the Due choices shifted by one gave 438.
+- The suspense scan on 109,500 entries (one in 20 touching suspense), best of 15: 8.7 to
+  10.1 ms, against 9.2 to 10.9 ms before; both give the same scan.
+- Loci's merged line and page keys: the Loci comparison (seed 1, 800,000 steps) again
+  gave 0 differences.
+- CI for `4822861` passed.
+
 ## Finish tui/screens/loci (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

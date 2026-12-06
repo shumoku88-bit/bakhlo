@@ -2,7 +2,8 @@
    Drop editors. The memory is saved only through the Shell, which rechecks
    that the file still equals the state this editor started from. *)
 module Att = Attention_data
-module A = Draft
+module B = Bakhlo_household.Book
+module Day = Bakhlo_household.Day
 module O = Ui_render
 module Form = Ui_form
 module Panel = Ui_panel
@@ -24,9 +25,6 @@ let form t = Option.map (fun e -> e.form) t.editor
 let selected t = t.selected
 let detail_focused t = t.pane = Detail_pane
 
-module B = Bakhlo_household.Book
-module Day = Bakhlo_household.Day
-
 (* The unresolved holding Locus: Effects whose real account is not known yet.
    It is not an account and never takes a role. *)
 let suspense_locus = "suspense"
@@ -39,44 +37,34 @@ type holding = {
   age_days : int option;
 }
 
-(* One pass over the recorded entries: the net of the recorded suspense postings
-   per Measure, how many entries touch suspense and the oldest of them. This is
+(* The entries that touch suspense, how many and the oldest, and the net of their
+   suspense postings per Measure. This is
    the net of recorded postings, never a balance: the holding Locus has no
    history support, so no balance can be derived from it. *)
 type scan = { entries : int; oldest : string option; nets : (string * Z.t) list }
 
 let scan_suspense (book : B.t) : scan option =
-  let nets = Hashtbl.create 4 in
-  let entries = ref 0 in
-  let oldest = ref None in
-  List.iter
-    (fun (entry : B.entry) ->
-      let touched = ref false in
+  let suspense (p : B.posting) = String.equal p.locus suspense_locus in
+  match List.filter (fun (e : B.entry) -> List.exists suspense e.effects) (B.entries book) with
+  | [] -> None
+  | first :: _ as touching ->
+      let nets = Hashtbl.create 4 in
       List.iter
-        (fun (posting : B.posting) ->
-          if posting.B.locus = suspense_locus then begin
-            touched := true;
-            let measure = posting.B.measure in
-            let prior = Option.value ~default:Z.zero (Hashtbl.find_opt nets measure) in
-            Hashtbl.replace nets measure (Z.add prior posting.B.amount)
-          end)
-        entry.effects;
-      if !touched then begin
-        incr entries;
-        oldest := Some (match !oldest with None -> entry.day | Some day -> min day entry.day)
-      end)
-    (B.entries book);
-  if !entries = 0 then None
-  else
-    Some
-      {
-        entries = !entries;
-        oldest = !oldest;
-        nets =
-          List.sort
-            (fun (left, _) (right, _) -> String.compare left right)
-            (Hashtbl.fold (fun measure quantity acc -> (measure, quantity) :: acc) nets []);
-      }
+        (fun (e : B.entry) ->
+          List.iter
+            (fun (p : B.posting) ->
+              if suspense p then
+                let prior = Option.value ~default:Z.zero (Hashtbl.find_opt nets p.measure) in
+                Hashtbl.replace nets p.measure (Z.add prior p.amount))
+            e.effects)
+        touching;
+      Some
+        {
+          entries = List.length touching;
+          oldest = Some (List.fold_left (fun day (e : B.entry) -> min day e.day) first.day touching);
+          nets =
+            List.sort (fun (a, _) (b, _) -> String.compare a b) (List.of_seq (Hashtbl.to_seq nets));
+        }
 
 (* One scan per book version: the row list, the detail and the key handler read
    the same recorded net instead of rescanning the book every frame. *)
@@ -178,22 +166,10 @@ let holding_detail (holding : holding) =
 
 let selected_row env t = List.nth_opt (row_list env) t.selected
 
-(* Only a household matter can be resolved or dropped; the holding signal names
-   its own route instead. *)
-let selected_item env t =
-  match selected_row env t with Some (Matter item) -> Some item | _ -> None
-
 let move env t delta =
   let count = List.length (row_list env) in
-  (* Bounded before adding: Home/End pass +max_int, which would wrap. *)
   if count = 0 then t
-  else
-    let current = max 0 (min (count - 1) t.selected) in
-    {
-      t with
-      selected =
-        (if delta > 0 then current + min delta (count - 1 - current) else max 0 (current + delta));
-    }
+  else { t with selected = Panel.move ~last:(count - 1) ~position:t.selected delta }
 
 let add_form ~today =
   Form.create ~id:"add_attention" ~title:"Add Attention"
@@ -216,42 +192,31 @@ let close_form ~id ~title ~confirm (item : Att.item) =
     ()
 
 (* Ask the Shell to save [update] of the loaded memory; refusals stay on the form. *)
+let not_confirmed why = "Attention not confirmed: " ^ why ^ " Reload to inspect before retrying."
+let editing t form success = { t with editor = Some { form; success } }
+
 let commit (env : Screen.env) t submitted update success =
   let refused why =
-    ( {
-        t with
-        editor =
-          Some
-            {
-              form =
-                Form.set_notice submitted
-                  ("Attention not confirmed: " ^ why ^ " Reload to inspect before retrying.");
-              success;
-            };
-      },
-      Screen.Stay )
+    (editing t (Form.set_notice submitted (not_confirmed why)) success, Screen.Stay)
   in
   if env.blocked then refused "Writes stopped. Reload to inspect."
   else
     match Result.map (fun next -> (env.attention, next)) (update env.attention) with
     | Error why -> refused why
-    | Ok (expected, next) ->
-        ( { t with editor = Some { form = submitted; success } },
-          Screen.Save_attention { expected; next } )
+    | Ok (expected, next) -> (editing t submitted success, Screen.Save_attention { expected; next })
 
 let submit (env : Screen.env) t submitted =
-  let stay notice =
-    ({ t with editor = Some { form = Form.set_notice submitted notice; success = "" } }, Screen.Stay)
-  in
+  let stay notice = (editing t (Form.set_notice submitted notice) "", Screen.Stay) in
   match Form.id submitted with
   | "add_attention" -> (
       let context = Option.value ~default:"" (Form.get_text submitted "context") in
-      let due_kind_idx = Option.value ~default:0 (Form.get_choice submitted "due_kind") in
+      (* The Due choices, in order: none, undetermined, on a date. *)
+      let due_kind = Option.value ~default:0 (Form.get_choice submitted "due_kind") in
       let due_date = Option.value ~default:"" (Form.get_text submitted "due_date") in
       if String.trim context = "" then stay (tr "Enter a short household matter description.")
       else
         let due =
-          match due_kind_idx with
+          match due_kind with
           | 0 -> Ok Att.No_due_date
           | 1 -> Ok Att.Due_undetermined
           | 2 -> (
@@ -309,9 +274,20 @@ let handle (env : Screen.env) (geometry : Screen.geometry) t input =
           if detail then stay { t with pane = List_pane; scroll = 0 } else (t, Screen.Home)
       | Some ((`Enter | `ASCII 'i' | `Tab | `ASCII 'w'), []) | Some (`Tab, [ `Shift ]) ->
           stay { t with pane = (if detail then List_pane else Detail_pane); scroll = 0 }
-      | Some (`ASCII 'n', []) ->
-          stay { t with editor = Some { form = add_form ~today:env.today; success = "" } }
+      | Some (`ASCII 'n', []) -> stay (editing t (add_form ~today:env.today) "")
       | Some (`ASCII (('r' | 'x') as c), []) -> (
+          let id, title, confirm, nothing =
+            if c = 'r' then
+              ( "resolve_attention",
+                "Resolve Attention",
+                "Confirm Resolve",
+                "No attention item selected to resolve." )
+            else
+              ( "drop_attention",
+                "Drop Attention",
+                "Confirm Drop",
+                "No attention item selected to drop." )
+          in
           match selected_row env t with
           | Some (Holding _) ->
               ( t,
@@ -319,34 +295,13 @@ let handle (env : Screen.env) (geometry : Screen.geometry) t input =
                   (tr
                      "Suspense is unresolved recording, not a matter: correct those entries in \
                       Actual (/ search, then c).") )
-          | _ -> (
-              match selected_item env t with
-              | None ->
-                  ( t,
-                    Screen.Message
-                      (tr
-                         (if c = 'r' then "No attention item selected to resolve."
-                          else "No attention item selected to drop.")) )
-              | Some item ->
-                  let form =
-                    if c = 'r' then
-                      close_form ~id:"resolve_attention" ~title:"Resolve Attention"
-                        ~confirm:"Confirm Resolve" item
-                    else
-                      close_form ~id:"drop_attention" ~title:"Drop Attention"
-                        ~confirm:"Confirm Drop" item
-                  in
-                  stay { t with editor = Some { form; success = "" } }))
-      | Some (((`ASCII ('j' | 'k') | `Arrow (`Up | `Down)) as k), []) ->
-          let delta = match k with `ASCII 'k' | `Arrow `Up -> -1 | _ -> 1 in
+          | Some (Matter item) -> stay (editing t (close_form ~id ~title ~confirm item) "")
+          | None -> (t, Screen.Message (tr nothing)))
+      | Some (((`ASCII ('j' | 'k') | `Arrow (`Up | `Down) | `Page _) as k), [])
+      | Some ((`ASCII ('u' | 'd') as k), [ `Ctrl ]) ->
+          let delta = Ui_input.motion_delta ~page k in
           if detail then stay { t with scroll = max 0 (t.scroll + delta) }
           else stay (move env t delta)
-      | Some (`Page `Up, []) | Some (`ASCII 'u', [ `Ctrl ]) ->
-          if detail then stay { t with scroll = max 0 (t.scroll - page) }
-          else stay (move env t (-page))
-      | Some (`Page `Down, []) | Some (`ASCII 'd', [ `Ctrl ]) ->
-          if detail then stay { t with scroll = max 0 (t.scroll + page) }
-          else stay (move env t page)
       | Some (`Home, []) ->
           if detail then stay { t with scroll = 0 } else stay (move env t (-max_int))
       | Some (`End, []) ->
@@ -357,18 +312,7 @@ let saved _env _geometry result t =
   match (t.editor, result) with
   | Some editor, Ok () -> ({ t with editor = None }, Screen.Message editor.success)
   | Some editor, Error why ->
-      ( {
-          t with
-          editor =
-            Some
-              {
-                editor with
-                form =
-                  Form.set_notice editor.form
-                    ("Attention not confirmed: " ^ why ^ " Reload to inspect before retrying.");
-              };
-        },
-        Screen.Stay )
+      (editing t (Form.set_notice editor.form (not_confirmed why)) editor.success, Screen.Stay)
   | None, _ -> (t, Screen.Stay)
 
 let rows (env : Screen.env) (geometry : Screen.geometry) t =
@@ -394,14 +338,14 @@ let rows (env : Screen.env) (geometry : Screen.geometry) t =
     "  " ^ O.pad ~width_of col_due "Due" ^ "  " ^ O.pad ~width_of col_ctx "Matter / Context"
   in
   (* The frame itself paints the selection marker for this row. *)
-  let row_text _idx (row : row) =
+  let row_text (row : row) =
     match row with
     | Holding h -> holding_line ~width_of ~col_due ~col_ctx h
     | Matter item -> O.pad ~width_of col_due (Att.due_display ~today item.due) ^ "  " ^ item.context
   in
   let left_rows =
     if rows = [] then [ tr "No open attention items." ]
-    else [ th; O.rule ~width_of pad_w ] @ List.mapi row_text rows
+    else [ th; O.rule ~width_of pad_w ] @ List.map row_text rows
   in
   let detail =
     match selected_row env t with
