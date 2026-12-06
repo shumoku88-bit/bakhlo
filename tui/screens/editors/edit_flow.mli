@@ -16,6 +16,10 @@ val edit : t -> t
 val open_preview : t -> t
 (** The Preview from its top, notice cleared. *)
 
+val pane : least:int * int -> most:int * int -> int * int -> int * int
+(** A pane at most [most], inside a margin, once the body is at least [least];
+    otherwise the whole body. *)
+
 val date : string -> string option
 (** A real Gregorian date, written canonically. *)
 

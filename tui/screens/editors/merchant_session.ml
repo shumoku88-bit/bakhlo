@@ -54,12 +54,10 @@ let draft_disposition t =
       else Ok (B.Merchant t.party_input)
   | Nonmerchant -> Ok B.Nonmerchant
 
-let dimensions (width, height) =
-  if width >= 76 && height >= 21 then (min 76 (width - 4), min 21 (height - 2))
-  else (max 0 width, max 0 height)
+let dimensions = Edit_flow.pane ~least:(76, 21) ~most:(76, 21)
+let wrap ~width ~width_of text = O.wrap_text ~width_of (max 1 (width - 6)) text
 
 let content_rows ~width ~width_of t =
-  let wrap text = O.wrap_text ~width_of (max 1 (width - 6)) text in
   let labels =
     match t.mode with
     | Editing ->
@@ -77,7 +75,7 @@ let content_rows ~width ~width_of t =
           "Proposed: " ^ proposal_text t;
         ]
   in
-  let details = List.concat_map wrap labels in
+  let details = List.concat_map (wrap ~width ~width_of) labels in
   if t.mode = Editing then
     let party_row =
       match t.choice with
@@ -88,19 +86,16 @@ let content_rows ~width ~width_of t =
   else details
 
 let footer_rows ~width ~width_of t =
-  let wrap text = O.wrap_text ~width_of (max 1 (width - 6)) text in
+  let wrap = wrap ~width ~width_of in
   let help =
     match t.mode with
     | Editing -> "Tab Merchant/Nonmerchant  Type party id  Enter preview  Esc/q cancel"
     | Preview -> "Enter publish  Esc/e edit  q cancel"
   in
-  let footer =
-    wrap help
-    @ (if t.mode = Preview then wrap "First classification only; replacement is not available here."
-       else [])
-    @ if t.notice = "" then [] else wrap t.notice
-  in
-  footer
+  wrap help
+  @ (if t.mode = Preview then wrap "First classification only; replacement is not available here."
+     else [])
+  @ if t.notice = "" then [] else wrap t.notice
 
 let review_visible ~width ~height ~width_of t =
   let c_rows = content_rows ~width ~width_of t in
@@ -111,33 +106,20 @@ let review_visible ~width ~height ~width_of t =
 let handle ~blocked ~dimensions:(width, height) ~width_of t (input : Ui_input.input) : outcome =
   match t.mode with
   | Editing -> (
+      (* The party id takes at most 80 bytes; Nonmerchant has none. *)
+      let party text =
+        if t.choice = Merchant && String.length t.party_input < 80 then
+          Updated { t with party_input = t.party_input ^ text; notice = "" }
+        else Updated t
+      in
       match input with
       | `Key (`ASCII ('q' | 'Q'), []) | `Key (`Escape, []) -> Closed
       | `Key (`Tab, _) -> Updated { t with choice = next_choice t.choice; notice = "" }
-      | `Key (`Backspace, _) -> (
-          match t.choice with
-          | Merchant ->
-              let len = String.length t.party_input in
-              if len > 0 then
-                Updated { t with party_input = String.sub t.party_input 0 (len - 1); notice = "" }
-              else Updated { t with notice = "" }
-          | Nonmerchant -> Updated t)
-      | `Key (`ASCII c, _) when c >= ' ' && c <= '~' -> (
-          match t.choice with
-          | Merchant ->
-              if String.length t.party_input < 80 then
-                Updated { t with party_input = t.party_input ^ String.make 1 c; notice = "" }
-              else Updated t
-          | Nonmerchant -> Updated t)
-      | `Key (`Uchar u, _) -> (
-          match t.choice with
-          | Merchant ->
-              if String.length t.party_input < 80 then (
-                let b = Buffer.create 4 in
-                Uutf.Buffer.add_utf_8 b u;
-                Updated { t with party_input = t.party_input ^ Buffer.contents b; notice = "" })
-              else Updated t
-          | Nonmerchant -> Updated t)
+      | `Key (`Backspace, _) when t.choice = Merchant ->
+          let len = String.length t.party_input in
+          Updated { t with party_input = String.sub t.party_input 0 (max 0 (len - 1)); notice = "" }
+      | `Key (`ASCII c, _) when c >= ' ' && c <= '~' -> party (String.make 1 c)
+      | `Key (`Uchar u, _) -> party (O.utf8 u)
       | `Key (`Enter, []) -> (
           match draft_disposition t with
           | Ok _ -> Updated { t with mode = Preview; notice = "" }
@@ -164,16 +146,14 @@ let handle ~blocked ~dimensions:(width, height) ~width_of t (input : Ui_input.in
       | _ -> Updated t)
 
 let footer t =
-  match t.mode with
-  | Editing ->
-      [ "Tab Merchant/Nonmerchant  Type party id  Enter preview  Esc/q cancel" ]
-      @ if t.notice <> "" then [ t.notice ] else []
-  | Preview ->
-      [
-        "Enter publish  Esc/e edit  q cancel";
-        "First classification only; replacement is not available here.";
-      ]
-      @ if t.notice <> "" then [ t.notice ] else []
+  (match t.mode with
+    | Editing -> [ "Tab Merchant/Nonmerchant  Type party id  Enter preview  Esc/q cancel" ]
+    | Preview ->
+        [
+          "Enter publish  Esc/e edit  q cancel";
+          "First classification only; replacement is not available here.";
+        ])
+  @ if t.notice <> "" then [ t.notice ] else []
 
 let screen ~dimensions:(width, height) ~width_of t =
   let styled_rows =

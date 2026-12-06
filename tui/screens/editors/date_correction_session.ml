@@ -26,10 +26,7 @@ let is_preview t = t.flow.preview
 let edit t = { t with flow = Flow.edit t.flow }
 let notice t text = Updated { t with flow = Flow.with_notice t.flow text }
 let stopped = "Writes stopped; date retained."
-
-let dimensions (width, height) =
-  if width >= 76 && height >= 18 then (min 72 (width - 4), min 16 (height - 2))
-  else (max 0 width, max 0 height)
+let dimensions = Flow.pane ~least:(76, 18) ~most:(72, 16)
 
 let review_rows t =
   [

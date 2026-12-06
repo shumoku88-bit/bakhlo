@@ -3,7 +3,7 @@ module Day = Bakhlo_household.Day
 module O = Ui_render
 module Panel = Ui_panel
 module Form = Ui_form
-module A = Draft
+module Flow = Edit_flow
 
 type t = {
   book : B.t;
@@ -30,9 +30,8 @@ let matching_candidates book (source : B.plan) =
     (Sch.series_of book source)
 
 let create ~book ~base_revision ~from_day (source : B.plan) =
-  match matching_candidates book source with
-  | Error message -> Error message
-  | Ok candidates ->
+  matching_candidates book source
+  |> Result.map (fun candidates ->
       let form =
         Form.create ~id:"scheduled_bulk" ~title:"Scheduled / Bulk amount"
           ~summary:
@@ -48,21 +47,20 @@ let create ~book ~base_revision ~from_day (source : B.plan) =
             ]
           ()
       in
-      Ok
-        {
-          book;
-          source;
-          base_revision;
-          form;
-          candidates;
-          selected = [];
-          selecting = false;
-          focus = 0;
-          preview_plans = None;
-          choice = 0;
-          scroll = 0;
-          notice = "";
-        }
+      {
+        book;
+        source;
+        base_revision;
+        form;
+        candidates;
+        selected = [];
+        selecting = false;
+        focus = 0;
+        preview_plans = None;
+        choice = 0;
+        scroll = 0;
+        notice = "";
+      })
 
 let base_revision session = session.base_revision
 let with_publish_error session message = { session with notice = message; choice = 0 }
@@ -103,20 +101,17 @@ let selected_plans session eligible =
 let simple_amount = Sch.simple_amount
 
 let build_replacements session =
-  match validate_parameters session with
-  | Error message -> Error message
-  | Ok (amount, eligible) -> (
-      match selected_plans session eligible with
-      | Error message -> Error message
-      | Ok selected -> (
-          match Sch.change_amount selected ~amount with
-          | Ok replacements -> Ok replacements
-          | Error "unchanged" -> Error "Selected amounts are already unchanged. Nothing to publish."
-          | Error _ ->
-              let split = List.find (fun p -> simple_amount p = None) selected in
-              Error
-                (O.visible split.B.id
-               ^ ": split postings require individual editing; no allocation was guessed.")))
+  let ( let* ) = Result.bind in
+  let* amount, eligible = validate_parameters session in
+  let* selected = selected_plans session eligible in
+  match Sch.change_amount selected ~amount with
+  | Ok replacements -> Ok replacements
+  | Error "unchanged" -> Error "Selected amounts are already unchanged. Nothing to publish."
+  | Error _ ->
+      let split = List.find (fun p -> simple_amount p = None) selected in
+      Error
+        (O.visible split.B.id
+       ^ ": split postings require individual editing; no allocation was guessed.")
 
 let preview_rows session plans =
   List.concat_map
@@ -169,90 +164,78 @@ let viewport ~dimensions:(width, height) ~width_of session =
     Panel.preview_window ?selected:!selected_line ~height ~count:(List.length rows)
       ~scroll:session.scroll () )
 
-let handle ~blocked ~dimensions:((width, height) as dimensions) ~width_of session input =
+let handle ~blocked ~dimensions ~width_of session input =
   let _, view = viewport ~dimensions ~width_of session in
   let session = { session with scroll = view.start } in
-  let updated session = Updated session in
-  match input with
-  | `Key ((`Escape | `ASCII 'q' | `ASCII 'Q'), []) ->
-      if session.preview_plans <> None then
-        updated { session with preview_plans = None; choice = 0; scroll = 0 }
-      else Closed
-  | _ when session.preview_plans <> None -> (
+  let notice notice = Updated { session with notice } in
+  match (session.preview_plans, input) with
+  | Some _, `Key ((`Escape | `ASCII ('q' | 'Q')), []) ->
+      Updated { session with preview_plans = None; choice = 0; scroll = 0 }
+  | None, `Key ((`Escape | `ASCII ('q' | 'Q')), []) -> Closed
+  | Some plans, _ -> (
       match input with
       | `Key ((`Tab | `Arrow `Right), []) ->
-          updated { session with choice = (session.choice + 1) mod 3 }
+          Updated { session with choice = (session.choice + 1) mod 3 }
       | `Key (`Tab, [ `Shift ]) | `Key (`Arrow `Left, []) ->
-          updated { session with choice = (session.choice + 2) mod 3 }
-      | `Key ((`Arrow (`Up | `Down) | `ASCII ('j' | 'k') | `Page _ | `Home | `End), []) ->
-          updated { session with scroll = Panel.review_scroll view input }
-      | `Key (`Enter, []) -> (
-          if session.choice = 0 then updated { session with preview_plans = None; scroll = 0 }
-          else if session.choice = 2 then Closed
-          else if blocked then
-            updated { session with notice = "Writes stopped; selection retained." }
-          else if width < 46 || height < 14 || view.capacity = 0 || (height < 16 && view.last > 0)
-          then updated { session with notice = "Enlarge terminal to review the Scheduled effects." }
-          else if view.start < view.last then
-            updated { session with notice = "Review to the end before publishing." }
-          else
-            match session.preview_plans with
-            | Some plans -> Publish (plans, session.base_revision)
-            | None -> updated session)
-      | _ -> updated session)
-  | _ when session.selecting -> (
+          Updated { session with choice = (session.choice + 2) mod 3 }
+      | _ when Flow.review_key input ->
+          Updated { session with scroll = Panel.review_scroll view input }
+      | `Key (`Enter, []) when session.choice = 0 ->
+          Updated { session with preview_plans = None; scroll = 0 }
+      | `Key (`Enter, []) when session.choice = 2 -> Closed
+      | `Key (`Enter, []) ->
+          if blocked then notice "Writes stopped; selection retained."
+          else if Flow.too_small ~least:(46, 14) ~tall:16 dimensions view then
+            notice "Enlarge terminal to review the Scheduled effects."
+          else if Flow.unread view then notice "Review to the end before publishing."
+          else Publish (plans, session.base_revision)
+      | _ -> Updated session)
+  | None, _ when session.selecting -> (
       let candidates = eligible session in
       let last = max 0 (List.length candidates - 1) in
       match input with
-      | `Key ((`Escape | `ASCII 'q'), []) -> Closed
-      | `Key ((`ASCII 'e' | `ASCII 'E'), []) -> updated { session with selecting = false }
+      | `Key ((`ASCII 'e' | `ASCII 'E'), []) -> Updated { session with selecting = false }
       | `Key (`ASCII 'j', []) | `Key (`Arrow `Down, []) ->
-          updated { session with focus = min last (session.focus + 1) }
+          Updated { session with focus = min last (session.focus + 1) }
       | `Key (`ASCII 'k', []) | `Key (`Arrow `Up, []) ->
-          updated { session with focus = max 0 (session.focus - 1) }
-      | `Key (`Home, []) -> updated { session with focus = 0 }
-      | `Key (`End, []) -> updated { session with focus = last }
+          Updated { session with focus = max 0 (session.focus - 1) }
+      | `Key (`Home, []) -> Updated { session with focus = 0 }
+      | `Key (`End, []) -> Updated { session with focus = last }
       | `Key (`ASCII ' ', []) -> (
           match List.nth_opt candidates session.focus with
-          | None -> updated session
+          | None -> Updated session
           | Some plan ->
               let selected =
                 if List.mem plan.id session.selected then
                   List.filter (( <> ) plan.id) session.selected
                 else plan.id :: session.selected
               in
-              updated { session with selected })
+              Updated { session with selected })
       | `Key (`ASCII 'a', []) ->
-          updated { session with selected = List.map (fun (p : B.plan) -> p.id) candidates }
-      | `Key (`ASCII 'd', []) -> updated { session with selected = [] }
+          Updated { session with selected = List.map (fun (p : B.plan) -> p.id) candidates }
+      | `Key (`ASCII 'd', []) -> Updated { session with selected = [] }
       | `Key (`Enter, []) -> (
           match build_replacements session with
-          | Error message -> updated { session with notice = message }
+          | Error message -> notice message
           | Ok plans ->
-              updated
+              Updated
                 { session with preview_plans = Some plans; choice = 0; scroll = 0; notice = "" })
-      | _ -> updated session)
-  | _ -> (
+      | _ -> Updated session)
+  | None, _ -> (
+      (* The parameters checked open the candidates, none of them checked. *)
+      let select ~scroll session =
+        match validate_parameters session with
+        | Error message -> Updated { session with notice = message }
+        | Ok _ ->
+            Updated { session with selecting = true; selected = []; focus = 0; scroll; notice = "" }
+      in
       match input with
-      | `Key (`Escape, []) | `Key (`ASCII 'q', []) -> Closed
-      | `Key (`Enter, []) -> (
-          match validate_parameters session with
-          | Error message -> updated { session with notice = message }
-          | Ok _ ->
-              updated
-                { session with selecting = true; selected = []; focus = 0; scroll = 0; notice = "" }
-          )
+      | `Key (`Enter, []) -> select ~scroll:0 session
       | _ -> (
           match Form.handle_input session.form input with
           | Form.Cancel -> Closed
-          | Form.Updated form -> updated { session with form; notice = "" }
-          | Form.Submit form -> (
-              let session = { session with form } in
-              match validate_parameters session with
-              | Error message -> updated { session with notice = message }
-              | Ok _ ->
-                  updated { session with selecting = true; selected = []; focus = 0; notice = "" }))
-      )
+          | Form.Updated form -> Updated { session with form; notice = "" }
+          | Form.Submit form -> select ~scroll:session.scroll { session with form }))
 
 let footer session =
   if session.preview_plans <> None then
@@ -314,5 +297,4 @@ let screen ~dimensions:((width, height) as dimensions) ~width_of session =
                      session.notice) );
             ]
     in
-    List.filteri (fun index _ -> index < height) rows
-    |> List.map (fun (style, text) -> (style, O.pad ~width_of width text))
+    List.take height rows |> List.map (fun (style, text) -> (style, O.pad ~width_of width text))

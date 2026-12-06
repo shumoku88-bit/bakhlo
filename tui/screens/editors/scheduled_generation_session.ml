@@ -4,7 +4,7 @@ module Day = Bakhlo_household.Day
 module O = Ui_render
 module Panel = Ui_panel
 module Form = Ui_form
-module A = Draft
+module Flow = Edit_flow
 
 type cadence = Monthly | Every_two_months | Every_three_months | Every_six_months | Yearly
 
@@ -22,14 +22,10 @@ let cadence_label = function
   | Every_six_months -> "Every 6 months"
   | Yearly -> "Yearly"
 
-let cadence_options = [ "Monthly"; "Every 2 months"; "Every 3 months"; "Every 6 months"; "Yearly" ]
-
-let cadence_of_index = function
-  | 1 -> Every_two_months
-  | 2 -> Every_three_months
-  | 3 -> Every_six_months
-  | 4 -> Yearly
-  | _ -> Monthly
+let cadences = [ Monthly; Every_two_months; Every_three_months; Every_six_months; Yearly ]
+let cadence_options = List.map cadence_label cadences
+let cadence_of_index i = Option.value ~default:Monthly (List.nth_opt cadences (max 0 i))
+let index_of_months months = List.find_index (fun c -> cadence_months c = months) cadences
 
 (* A nominal occurrence with no such calendar day stays unresolved: never clamped. *)
 type slot = { year : int; month : int; nominal_day : int }
@@ -70,16 +66,7 @@ let default_through day = match Day.shift_months day 6 with Ok target -> target 
 
 (* A monitored cadence preselects the choice; other month counts have no form. *)
 let create ?cadence_months ?observed_at ~book ~base_revision ~source () =
-  let preset =
-    match cadence_months with
-    | None -> Some 0
-    | Some 1 -> Some 0
-    | Some 2 -> Some 1
-    | Some 3 -> Some 2
-    | Some 6 -> Some 3
-    | Some 12 -> Some 4
-    | Some _ -> None
-  in
+  let preset = match cadence_months with None -> Some 0 | Some months -> index_of_months months in
   if not (List.exists (( = ) source) (B.open_plans book)) then
     Error "Selected Scheduled plan is not open."
   else
@@ -191,6 +178,10 @@ let extend_limit t e =
             "This source's fill horizon ends at or before the observation date; choose Custom date."
       | result -> result)
 
+(* A later occurrence of [source] on [day], new and open. *)
+let occurrence ~new_id (source : B.plan) day =
+  { source with id = new_id (); day; paid_by = None; cancelled_on = None }
+
 (* Occurrences come from the original source anchor; a missing nominal day is
    unresolved, never clamped into an invented date. *)
 let extend_candidates ~observed_at ~limit ~cadence_months ~source_day =
@@ -223,22 +214,7 @@ let extend_plans ~new_id ~(source : B.plan) candidates resolutions =
         | Some day -> days (day :: acc) rest
         | None -> Error "Every missing nominal date must be resolved explicitly.")
   in
-  match days [] candidates with
-  | Error message -> Error message
-  | Ok days ->
-      Ok
-        (List.map
-           (fun (day : string) ->
-             ({
-                id = new_id ();
-                day;
-                measure = source.measure;
-                changes = source.changes;
-                paid_by = None;
-                cancelled_on = None;
-              }
-               : B.plan))
-           days)
+  Result.map (List.map (occurrence ~new_id source)) (days [] candidates)
 
 let typed value = function `Key (key, []) -> Line_edit.at_end value key | _ -> None
 
@@ -371,18 +347,7 @@ let generate_occurrences ~new_id ~source ~cadence ~through_day =
     | Error _ -> List.rev acc
     | Ok target_date ->
         if target_date >= through_day then List.rev acc
-        else
-          let plan : B.plan =
-            {
-              id = new_id ();
-              day = target_date;
-              measure = source.measure;
-              changes = source.changes;
-              paid_by = None;
-              cancelled_on = None;
-            }
-          in
-          loop (k + 1) (plan :: acc)
+        else loop (k + 1) (occurrence ~new_id source target_date :: acc)
   in
   loop 1 []
 
@@ -398,20 +363,19 @@ let validate_and_generate ~new_id t =
     else Ok (through_day, cadence, plans)
 
 let format_plan_changes book (plan : B.plan) =
-  let positive =
-    List.filter (fun (_, q) -> Z.sign q > 0) plan.changes
-    |> List.map (fun (l, q) ->
-        Printf.sprintf "+%s %s [%s]" (B.format book plan.measure q) (O.visible plan.measure)
-          (O.visible l))
+  let side sign =
+    List.filter_map
+      (fun (locus, q) ->
+        if Z.sign q <> sign then None
+        else
+          Some
+            (Printf.sprintf "%s%s %s [%s]"
+               (if sign > 0 then "+" else "-")
+               (B.format book plan.measure (Z.abs q))
+               (O.visible plan.measure) (O.visible locus)))
+      plan.changes
   in
-  let negative =
-    List.filter (fun (_, q) -> Z.sign q < 0) plan.changes
-    |> List.map (fun (l, q) ->
-        Printf.sprintf "-%s %s [%s]"
-          (B.format book plan.measure (Z.neg q))
-          (O.visible plan.measure) (O.visible l))
-  in
-  String.concat ", " (negative @ positive)
+  String.concat ", " (side (-1) @ side 1)
 
 let preview_rows t plans =
   [
@@ -430,40 +394,33 @@ let viewport ~dimensions:(width, height) ~width_of t =
   let wrapped = List.concat_map (O.wrap_text ~width_of (max 1 (width - 6))) rows in
   (wrapped, Panel.preview_window ~height ~count:(List.length wrapped) ~scroll:t.scroll ())
 
-let handle ~new_id ~blocked ~dimensions:((width, height) as dims) ~width_of t input =
-  let _, view = viewport ~dimensions:dims ~width_of t in
+let handle ~new_id ~blocked ~dimensions ~width_of t input =
+  let _, view = viewport ~dimensions ~width_of t in
   let t = { t with scroll = view.start } in
-  let updated t = Updated t in
+  let notice notice = Updated { t with notice } in
   match (t.generated, t.kind) with
   | None, Extend e -> handle_extend ~new_id t e input
-  | Some _, _ -> (
+  | Some plans, _ -> (
       match input with
       | `Key ((`Escape | `ASCII 'q' | `ASCII 'Q'), []) ->
-          updated { t with generated = None; choice = 0; scroll = 0; notice = "" }
-      | `Key ((`Tab | `Arrow `Right), []) -> updated { t with choice = (t.choice + 1) mod 2 }
-      | `Key (`Tab, [ `Shift ]) | `Key (`Arrow `Left, []) ->
-          updated { t with choice = (t.choice + 1) mod 2 }
-      | `Key ((`Arrow (`Up | `Down) | `ASCII ('j' | 'k') | `Page _ | `Home | `End), []) ->
-          updated { t with scroll = Panel.review_scroll view input }
-      | `Key (`Enter, []) -> (
+          Updated { t with generated = None; choice = 0; scroll = 0; notice = "" }
+      | `Key ((`Tab | `Arrow (`Left | `Right)), []) | `Key (`Tab, [ `Shift ]) ->
+          Updated { t with choice = (t.choice + 1) mod 2 }
+      | _ when Flow.review_key input -> Updated { t with scroll = Panel.review_scroll view input }
+      | `Key (`Enter, []) ->
           if t.choice = 0 then Closed
-          else if blocked then
-            updated { t with notice = "Writes stopped; generated drafts retained." }
-          else if width < 46 || height < 14 || view.capacity = 0 || (height < 16 && view.last > 0)
-          then updated { t with notice = "Enlarge terminal to review all generated occurrences." }
-          else if view.start < view.last then
-            updated { t with notice = "Review to the end before publishing." }
-          else
-            match t.generated with
-            | Some plans -> Publish (plans, t.base_revision)
-            | None -> updated t)
-      | _ -> updated t)
+          else if blocked then notice "Writes stopped; generated drafts retained."
+          else if Flow.too_small ~least:(46, 14) ~tall:16 dimensions view then
+            notice "Enlarge terminal to review all generated occurrences."
+          else if Flow.unread view then notice "Review to the end before publishing."
+          else Publish (plans, t.base_revision)
+      | _ -> Updated t)
   | None, General form -> (
       let generate t =
         match validate_and_generate ~new_id t with
-        | Error message -> updated { t with notice = message }
+        | Error message -> notice message
         | Ok (through_day, cadence, plans) ->
-            updated
+            Updated
               {
                 t with
                 generated = Some plans;
@@ -480,7 +437,7 @@ let handle ~new_id ~blocked ~dimensions:((width, height) as dims) ~width_of t in
       | _ -> (
           match Form.handle_input form input with
           | Form.Cancel -> Closed
-          | Form.Updated form -> updated { t with kind = General form; notice = "" }
+          | Form.Updated form -> Updated { t with kind = General form; notice = "" }
           | Form.Submit form -> generate { t with kind = General form }))
 
 let footer t =
@@ -528,12 +485,12 @@ let extend_rows ~width ~width_of t e =
   in
   match e.phase with
   | Horizon ->
-      let row index =
+      let row index label =
         let selected = index = e.horizon in
-        let text = (if selected then "> " else "  ") ^ List.nth horizon_labels index in
+        let text = (if selected then "> " else "  ") ^ label in
         ((if selected then O.Active else O.Plain), O.clip_text ~width_of room text)
       in
-      (info @ List.map row [ 0; 1; 2; 3 ], Some (List.length info + e.horizon))
+      (info @ List.mapi row horizon_labels, Some (List.length info + e.horizon))
   | Custom ->
       ( info @ [ (O.Plain, ""); field_line "Custom fill limit: " e.custom ],
         Some (List.length info + 1) )
@@ -560,9 +517,9 @@ let extend_rows ~width ~width_of t e =
 let window_rows ~height rows active =
   let capacity = Panel.capacity ~height ~heading:false in
   let view = Panel.window ~capacity ~count:(List.length rows) ~scroll:0 ~selected:active in
-  List.filteri (fun index _ -> index >= view.start && index - view.start < view.capacity) rows
+  Panel.shown ~start:view.start ~capacity:view.capacity rows
 
-let screen ~dimensions:((width, height) as dims) ~width_of t =
+let screen ~dimensions:((width, height) as dimensions) ~width_of t =
   let width = max 0 width and height = max 0 height in
   if width = 0 || height = 0 then []
   else
@@ -577,7 +534,7 @@ let screen ~dimensions:((width, height) as dims) ~width_of t =
           @ [ (O.Status, O.clip_text ~width_of width t.notice) ]
       | None, General form -> Form.render_panel ~status:t.notice ~width_of ~width ~height form
       | Some _, _ ->
-          let content, view = viewport ~dimensions:dims ~width_of t in
+          let content, view = viewport ~dimensions ~width_of t in
           let title =
             match t.kind with
             | Extend _ -> "Scheduled / Extend / Preview"
@@ -589,8 +546,7 @@ let screen ~dimensions:((width, height) as dims) ~width_of t =
           Panel.preview ~width_of ~width ~height ~title ~scroll:view.start ~notice:t.notice
             ~action:action_text content
     in
-    List.filteri (fun index _ -> index < height) rows
-    |> List.map (fun (style, text) -> (style, O.pad ~width_of width text))
+    List.take height rows |> List.map (fun (style, text) -> (style, O.pad ~width_of width text))
 
 let source t = t.source
 let selected_months t = cadence_months (selected_cadence t)

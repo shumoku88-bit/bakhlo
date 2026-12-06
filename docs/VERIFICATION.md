@@ -11,6 +11,33 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/screens/editors (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old Record editors (with all nine old sessions and the old Edit_flow) and the new
+  ones were driven side by side through Record_editors: 6,000 runs per seed over random
+  books (Actuals in two Measures, with and without a description, open plans of two
+  and three postings, one plan with no later match), each opening one of the eight
+  sessions on a random target and date (Bulk, Generation and new Scheduled also when
+  their creation refuses, comparing the refusal), then 80 steps of random keys, typed
+  words, scripted ways to a Preview or a publication, reloads at the same or another
+  revision, writes stopped now and then, every publication answered with a random
+  outcome and every Defer save with success or failure, at random sizes (a third
+  small); comparing state, request, footer, overlay, caret, modal and the ids taken
+  after every step (without sharing). Three seeds, 1,335,760 steps, 3,008
+  publications, 261 Defer saves, 1,324 steps in a Bulk Preview and 346 in a new
+  Scheduled Preview, 0 differences.
+- Planted bugs, about 74,000 steps each: the pane two rows lower 3,683 differences; the
+  party id capped at 8 bytes 539; the cadence one place off 463; the plan changes
+  positive first 276; the amount field refusing commas 873; the stopped footer shown
+  when not stopped 6,038; the continuation context one row shorter 15; Bulk Enter on
+  Back closing 353 (after the drive was made to reach the Bulk Preview: at first it
+  never did). Two need a small pane and were caught by driving the scene directly
+  (the random drive never made it): Bulk keeping the candidates' scroll on Ctrl-Enter
+  1 of 8 steps, the new Scheduled Preview's End one row short 1 of 41.
+- Not timed: no session reads more of the book than before.
+- CI for `97a025c` passed.
+
 ## Finish tui/screens/pace (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

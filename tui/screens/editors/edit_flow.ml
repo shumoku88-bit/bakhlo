@@ -12,6 +12,11 @@ let with_text t id value = { t with form = Form.set_text t.form id value }
 let with_notice t notice = { t with form = Form.set_notice t.form notice }
 let edit t = { preview = false; scroll = 0; form = Form.set_focused (Form.set_notice t.form "") 0 }
 let open_preview t = { preview = true; scroll = 0; form = Form.set_notice t.form "" }
+
+let pane ~least:(least_w, least_h) ~most:(most_w, most_h) (width, height) =
+  if width >= least_w && height >= least_h then (min most_w (width - 4), min most_h (height - 2))
+  else (max 0 width, max 0 height)
+
 let date text = Result.to_option (Day.normalize text)
 
 let viewport ~dimensions:(width, height) ~width_of rows t =

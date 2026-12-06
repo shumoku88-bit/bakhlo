@@ -4,7 +4,6 @@
 
 module B = Bakhlo_household.Book
 module Day = Bakhlo_household.Day
-module A = Draft
 module O = Ui_render
 module Panel = Ui_panel
 
@@ -62,16 +61,11 @@ let create ~book ~day ~measure =
     offer_pace = true;
   }
 
+(* An amount as typed: a sign on both sides of zero. *)
+let signed q = (if Z.sign q > 0 then "+" else "") ^ Z.to_string q
+
 let create_from_scheduled ~book (plan : B.plan) =
-  let rows =
-    List.map
-      (fun (locus, quanta) ->
-        let amount_str =
-          if Z.sign quanta > 0 then "+" ^ Z.to_string quanta else Z.to_string quanta
-        in
-        { locus; amount = amount_str })
-      plan.changes
-  in
+  let rows = List.map (fun (locus, quanta) -> { locus; amount = signed quanta }) plan.changes in
   let count = List.length rows in
   if count < 2 then
     Error
@@ -114,7 +108,7 @@ let active_locus t =
     if offset mod 2 <> 0 then None
     else
       let index = offset / 2 in
-      match List.nth_opt t.rows index with Some r -> Some r.locus | None -> None
+      Option.map (fun r -> r.locus) (List.nth_opt t.rows index)
 
 let candidates t =
   match active_locus t with None -> [] | Some query -> Book_display.locus_candidates t.book query
@@ -183,8 +177,7 @@ let append_row t =
 let drop_row t =
   if List.length t.rows <= 2 then t
   else
-    let rec drop_last = function [] | [ _ ] -> [] | x :: xs -> x :: drop_last xs in
-    let rows = drop_last t.rows in
+    let rows = List.take (List.length t.rows - 1) t.rows in
     { t with rows; focus = 0; cursor = None; candidate = 0; notice = "" }
 
 (* Both Preview and the remainder helper read signed integer quanta, including
@@ -246,7 +239,7 @@ let auto_fill_suspense t =
                 notice = tr "Other postings already balance; edit or remove suspense explicitly.";
               }
             else
-              let amount = (if Z.sign remainder > 0 then "+" else "") ^ Z.to_string remainder in
+              let amount = signed remainder in
               match destination with
               | Some index ->
                   let rows =
@@ -267,14 +260,13 @@ let auto_fill_suspense t =
               | None ->
                   { t with notice = tr "Cannot add suspense posting; maximum of 6 rows reached." }))
 
+let is_date_char c = (c >= '0' && c <= '9') || c = '-'
+let is_amount_char c = is_date_char c || c = '+' || c = ','
+
 let insert t text =
   let cur_val = value t in
   if t.focus = 0 then
-    let allowed =
-      let buf = Buffer.create (String.length text) in
-      String.iter (fun c -> if (c >= '0' && c <= '9') || c = '-' then Buffer.add_char buf c) text;
-      Buffer.contents buf
-    in
+    let allowed = String.of_seq (Seq.filter is_date_char (String.to_seq text)) in
     if allowed = "" then t
     else
       let updated, cursor = Line_edit.insert ~value:cur_val ~cursor:t.cursor allowed in
@@ -283,14 +275,7 @@ let insert t text =
       { next with cursor = Some (min (String.length truncated) cursor); candidate = 0; notice = "" }
   else if t.focus < first_action t && (t.focus - 1) mod 2 = 1 then
     (* Amount field: only digits, signs, commas *)
-    let allowed =
-      let buf = Buffer.create (String.length text) in
-      String.iter
-        (fun c ->
-          if (c >= '0' && c <= '9') || c = '-' || c = '+' || c = ',' then Buffer.add_char buf c)
-        text;
-      Buffer.contents buf
-    in
+    let allowed = String.of_seq (Seq.filter is_amount_char (String.to_seq text)) in
     if allowed = "" then t
     else
       let updated, cursor = Line_edit.insert ~value:cur_val ~cursor:t.cursor allowed in
@@ -340,9 +325,7 @@ let preview t =
   | Error msg -> { t with notice = msg }
   | Ok draft -> { t with mode = Preview { draft; choice = 0; scroll = 0 }; notice = "" }
 
-let dimensions (width, height) =
-  if width >= 72 && height >= 19 then (min 80 (width - 4), min 32 (height - 2))
-  else (max 0 width, max 0 height)
+let dimensions = Edit_flow.pane ~least:(72, 19) ~most:(80, 32)
 
 let footer t =
   match t.mode with
@@ -360,13 +343,10 @@ let footer t =
 let notice_rows ~width ~height ~width_of t =
   let rows = if t.notice = "" then [ "" ] else O.wrap_text ~width_of width ("! " ^ t.notice) in
   let capacity = max 1 (height - 7) in
-  if List.length rows <= capacity then rows
-  else List.filteri (fun i _ -> i < capacity - 1) rows @ [ tr "… more" ]
+  if List.length rows <= capacity then rows else List.take (capacity - 1) rows @ [ tr "… more" ]
 
 let preview_capacity ~dimensions:(width, height) ~width_of t =
   max 0 (height - 9 - (List.length (notice_rows ~width ~height ~width_of t) - 1))
-
-let is_date_char c = (c >= '0' && c <= '9') || c = '-'
 
 let handle ~blocked ~dimensions:((width, height) as _dim) ~width_of t (input : Ui_input.input) =
   match input with
@@ -384,31 +364,18 @@ let handle ~blocked ~dimensions:((width, height) as _dim) ~width_of t (input : U
       | Preview { draft; choice; scroll } -> (
           let capacity = preview_capacity ~dimensions:(width, height) ~width_of t in
           let max_scroll = max 0 (List.length draft.changes + 1 - capacity) in
+          let at scroll = Updated { t with mode = Preview { draft; choice; scroll } } in
           match (button, mods) with
           | `Tab, [] | `Arrow `Right, [] ->
               Updated { t with mode = Preview { draft; choice = (choice + 1) mod 3; scroll } }
           | `Tab, [ `Shift ] | `Arrow `Left, [] ->
               Updated { t with mode = Preview { draft; choice = (choice + 2) mod 3; scroll } }
-          | `Arrow `Up, [] | `ASCII 'k', [] ->
-              Updated { t with mode = Preview { draft; choice; scroll = max 0 (scroll - 1) } }
-          | `Arrow `Down, [] | `ASCII 'j', [] ->
-              Updated
-                { t with mode = Preview { draft; choice; scroll = min max_scroll (scroll + 1) } }
-          | `Page `Up, [] | `ASCII 'u', [ `Ctrl ] ->
-              Updated
-                {
-                  t with
-                  mode = Preview { draft; choice; scroll = max 0 (scroll - max 1 capacity) };
-                }
-          | `Page `Down, [] | `ASCII 'd', [ `Ctrl ] ->
-              Updated
-                {
-                  t with
-                  mode =
-                    Preview { draft; choice; scroll = min max_scroll (scroll + max 1 capacity) };
-                }
-          | `Home, [] -> Updated { t with mode = Preview { draft; choice; scroll = 0 } }
-          | `End, [] -> Updated { t with mode = Preview { draft; choice; scroll = max_scroll } }
+          | `Arrow `Up, [] | `ASCII 'k', [] -> at (max 0 (scroll - 1))
+          | `Arrow `Down, [] | `ASCII 'j', [] -> at (min max_scroll (scroll + 1))
+          | `Page `Up, [] | `ASCII 'u', [ `Ctrl ] -> at (max 0 (scroll - max 1 capacity))
+          | `Page `Down, [] | `ASCII 'd', [ `Ctrl ] -> at (min max_scroll (scroll + max 1 capacity))
+          | `Home, [] -> at 0
+          | `End, [] -> at max_scroll
           | `Enter, [] ->
               if choice = 0 then
                 if blocked then
@@ -470,11 +437,7 @@ let screen ~book:_ ~dimensions:(width, height) ~width_of t =
   let line style text = (style, O.pad ~width_of width text) in
   let title_rows title = if height >= 6 then [ line O.Heading (tr title) ] else [] in
   let hint_count = min 2 (max 0 (height - 7)) in
-  let hints =
-    footer t
-    |> List.filteri (fun i _ -> i < hint_count)
-    |> List.map (fun text -> line O.Chrome (tr text))
-  in
+  let hints = footer t |> List.take hint_count |> List.map (fun text -> line O.Chrome (tr text)) in
   let notices =
     if height < 3 then [] else notice_rows ~width ~height ~width_of t |> List.map (line O.Status)
   in
@@ -500,9 +463,7 @@ let screen ~book:_ ~dimensions:(width, height) ~width_of t =
     in
     let count = List.length rows in
     let view = Panel.window ~capacity ~count ~scroll:0 ~selected in
-    let shown =
-      rows |> List.filteri (fun i _ -> i >= view.start && i - view.start < view.capacity)
-    in
+    let shown = Panel.shown ~start:view.start ~capacity:view.capacity rows in
     let title =
       if capacity < count then
         Printf.sprintf "%s  %d–%d/%d …" title (view.start + 1)
@@ -532,7 +493,7 @@ let screen ~book:_ ~dimensions:(width, height) ~width_of t =
             (tr "Due:" ^ " " ^ draft.scheduled_on ^ "  " ^ tr "Measure:" ^ " " ^ draft.measure);
           line O.Chrome (tr "No Actual or recurrence is created.");
         ]
-        |> List.filteri (fun i _ -> i < max 0 (room - 2))
+        |> List.take (max 0 (room - 2))
       in
       let panel_height = max 0 (room - List.length summary) in
       let cap =
@@ -542,9 +503,7 @@ let screen ~book:_ ~dimensions:(width, height) ~width_of t =
       in
       let posting_rows =
         List.map
-          (fun (locus, amt) ->
-            let signed = if Z.sign amt > 0 then "+" ^ Z.to_string amt else Z.to_string amt in
-            Printf.sprintf "%s  %s %s" locus signed draft.measure)
+          (fun (locus, amt) -> Printf.sprintf "%s  %s %s" locus (signed amt) draft.measure)
           draft.changes
         @ [
             Printf.sprintf "%s: %s %s" (tr "Balanced total")
@@ -557,7 +516,7 @@ let screen ~book:_ ~dimensions:(width, height) ~width_of t =
       in
       let shown =
         posting_rows
-        |> List.filteri (fun i _ -> i >= view.start && i - view.start < cap)
+        |> Panel.shown ~start:view.start ~capacity:cap
         |> List.map (fun text -> (O.Plain, text))
       in
       let title =

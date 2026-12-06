@@ -33,10 +33,7 @@ let edit t = { t with flow = Flow.edit t.flow }
 let with_publish_error = edit
 let notice t text = Updated { t with flow = Flow.with_notice t.flow text }
 let stopped = "Writes stopped; draft retained."
-
-let dimensions (width, height) =
-  if width >= 76 && height >= 19 then (min 72 (width - 4), min 24 (height - 2))
-  else (max 0 width, max 0 height)
+let dimensions = Flow.pane ~least:(76, 19) ~most:(72, 24)
 
 let posting t inverse (original : B.posting) =
   let quantity = if inverse then Z.neg original.amount else original.amount in

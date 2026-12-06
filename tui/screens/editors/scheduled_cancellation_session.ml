@@ -34,10 +34,7 @@ let with_publish_error t = { t with cancel_selected = false }
 let edit t = { t with flow = Flow.edit t.flow; cancel_selected = false }
 let notice t text = Updated { t with flow = Flow.with_notice t.flow text }
 let stopped = "Writes stopped; cancellation retained."
-
-let dimensions (width, height) =
-  if width >= 76 && height >= 19 then (min 72 (width - 4), min 24 (height - 2))
-  else (max 0 width, max 0 height)
+let dimensions = Flow.pane ~least:(76, 19) ~most:(72, 24)
 
 let review_rows t =
   [ "Cancel on: " ^ day t; "Retirement keeps history; no deletion."; "" ]

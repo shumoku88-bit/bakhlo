@@ -45,10 +45,7 @@ let create ~book ~base_revision (source : B.plan) =
 
 let base_revision t = t.base_revision
 let with_notice t notice = { t with notice; choice = 0; reviewing = false; scroll = 0 }
-
-let dimensions (width, height) =
-  if width >= 76 && height >= 16 then (min 72 (width - 4), min 22 (height - 2))
-  else (max 0 width, max 0 height)
+let dimensions = Edit_flow.pane ~least:(76, 16) ~most:(72, 22)
 
 let viewport ~dimensions:(width, height) ~width_of t =
   let rows =
@@ -75,7 +72,7 @@ let handle ~dimensions:((width, height) as dimensions) ~width_of t input =
     let t = { t with scroll = view.start } in
     match input with
     | `Key ((`Escape | `ASCII 'q'), []) -> Updated { t with reviewing = false; scroll = 0 }
-    | `Key ((`Arrow (`Up | `Down) | `ASCII ('j' | 'k') | `Page _ | `Home | `End), []) ->
+    | _ when Edit_flow.review_key input ->
         Updated { t with scroll = Panel.review_scroll view input }
     | _ -> Updated t
   else
@@ -140,7 +137,7 @@ let screen ~dimensions:((width, height) as dimensions) ~width_of t =
            notice one; the choices keep their three rows before the context. *)
         let inner = max 0 (width - 4) and room = max 0 (height - 3) in
         let context =
-          List.filteri (fun i _ -> i < max 0 (room - 4)) context
+          List.take (max 0 (room - 4)) context
           |> List.map (fun text -> (O.Chrome, O.clip_text ~width_of inner text))
         in
         let view =
@@ -151,7 +148,7 @@ let screen ~dimensions:((width, height) as dimensions) ~width_of t =
           |> List.mapi (fun i label ->
               ( (if i = t.choice then O.Active else O.Plain),
                 O.clip_text ~width_of inner ((if i = t.choice then "> " else "  ") ^ label) ))
-          |> List.filteri (fun i _ -> i >= view.start && i < view.start + view.capacity)
+          |> Panel.shown ~start:view.start ~capacity:view.capacity
         in
         let gap = if context = [] then [] else [ (O.Plain, "") ] in
         Panel.frame_rows ~width_of ~width

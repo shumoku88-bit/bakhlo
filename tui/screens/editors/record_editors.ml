@@ -149,9 +149,7 @@ let handle (env : Screen.env) (geometry : Screen.geometry) t input =
       | Merchant.Closed -> (create (), Screen.Message (tr "Merchant classification cancelled."))
       | Merchant.Publish (id, disposition, base) ->
           let disp_text =
-            match disposition with
-            | Bakhlo_household.Book.Nonmerchant -> "Nonmerchant"
-            | Merchant p -> "Merchant " ^ p
+            match disposition with B.Nonmerchant -> "Nonmerchant" | Merchant p -> "Merchant " ^ p
           in
           ( keep (Event_merchant (Merchant.edit e)),
             Screen.Publish
@@ -240,6 +238,10 @@ let view (env : Screen.env) (geometry : Screen.geometry) t =
   let frame caret pane rows =
     Ui_overlay.centered ~width_of ~screen:geometry.screen ~body ~pane_width:(fst pane) ~caret rows
   in
+  let held footer =
+    if env.blocked then [ "Writes stopped; date retained"; "Ctrl-r inspect/reload  q keep" ]
+    else footer
+  in
   let overlay, footer =
     match t.active with
     | None -> (None, [])
@@ -260,24 +262,17 @@ let view (env : Screen.env) (geometry : Screen.geometry) t =
         (frame `None pane (Cont.screen ~dimensions:pane ~width_of e), Cont.footer e)
     | Some (Scheduled_cancel e) ->
         let pane = Cancel.dimensions body in
-        ( frame `Free pane (Cancel.screen ~dimensions:pane ~width_of e),
-          if env.blocked then [ "Writes stopped; date retained"; "Ctrl-r inspect/reload  q keep" ]
-          else Cancel.footer e )
+        (frame `Free pane (Cancel.screen ~dimensions:pane ~width_of e), held (Cancel.footer e))
     | Some (Date_correction e) ->
         let pane = Date.dimensions body in
-        ( frame `Free pane (Date.screen ~dimensions:pane ~width_of e),
-          if env.blocked then [ "Writes stopped; date retained"; "Ctrl-r inspect/reload  q keep" ]
-          else Date.footer e )
+        (frame `Free pane (Date.screen ~dimensions:pane ~width_of e), held (Date.footer e))
     | Some (Event_merchant e) ->
         let pane = Merchant.dimensions body in
         ( frame `Bounded pane (Merchant.screen ~dimensions:pane ~width_of e),
-          if env.blocked then [ "Writes stopped; date retained"; "Ctrl-r inspect/reload  q keep" ]
-          else Merchant.footer e )
+          held (Merchant.footer e) )
     | Some (Reversal e) ->
         let pane = Rev.dimensions body in
-        ( frame `Bounded pane (Rev.screen ~dimensions:pane ~width_of e),
-          if env.blocked then [ "Writes stopped; date retained"; "Ctrl-r inspect/reload  q keep" ]
-          else Rev.footer e )
+        (frame `Bounded pane (Rev.screen ~dimensions:pane ~width_of e), held (Rev.footer e))
     | Some (Scheduled_create e) ->
         let pane = Sch.dimensions body in
         (frame `Bounded pane (Sch.screen ~book:env.book ~dimensions:pane ~width_of e), Sch.footer e)
