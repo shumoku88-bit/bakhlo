@@ -11,6 +11,51 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/shell (2026-12-07)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old Shell (every module but Clock, Ui_workspace and Ui_commands, which did not
+  change) and the new one were driven side by side over the same files, with entry ids
+  from one counter on both sides: random books (two Measures, refunds, exchanges, original
+  amounts, Merchant classifications, open, paid and cancelled plans, suspense sometimes
+  admitted), boundary presets, balance-view.tsv and ui-theme missing, malformed or valid;
+  random keys, typed Record lines, pastes, Ctrl-Q, and scripted ways to Actual,
+  Scheduled, the reports, Balances (Measure switching), Settlements (a save), Manage
+  Loci (an admission), Merchant on a classified entry, the theme chooser and a full
+  Record with Ctrl-U; another writer changing the book, the book unreadable then
+  readable, reloads with an editor open; at 25 terminal sizes, changed mid-run;
+  comparing the screen, overlay, cursor, footer, message, writes-stopped, route and
+  Record visibility after every key, and every file at the end. 1,200 runs, 277,608 keys
+  (600 runs published, 12,040 steps with writes stopped), 0 differences.
+- Driven directly, 0 differences each: Record and quick capture (3,000 runs, 230,242
+  keys, half of them every row filled then Ctrl-U, 2 to 6 rows; 1,814 through the Enable
+  screen); first run's validate, initial path and screen (3,000 forms, among them an
+  unreadable destination); the settings home from the environment, the settings path
+  with config/ missing, empty, holding the file or unreadable, a settings save
+  expecting what the file no longer holds, theme save and load, and Settlements saves
+  (3,000 runs, some labels the file cannot hold).
+- Planted bugs, one at a time (80 Shell runs, the direct scenes 600 to 3,000): 52
+  planted, 46 caught (1 to 408 differences). Not caught, and no input reaches them: the
+  theme chooser's starting place (the current theme is always listed), the candidate mark
+  outside a Locus field (there are no candidates there), a caret at the right edge (a
+  pane never reaches it), Next and an unknown current Measure in Measure switching (no
+  screen asks for Next; the current Measure is always one of the book's), and safe_text
+  (a pasted unprintable character is refused one step earlier). Twenty-one more showed 0
+  at first or did not run (five were written so they did not build, one did not apply);
+  after they were rewritten and scenes added (Settlements, configuration and Locus saves,
+  Merchant on a classified entry, the Enable screen at height 10, every row filled for Ctrl-U, a Locus named twice in quick
+  capture, the files and first run driven directly) each was caught.
+- A first full run showed 57 differences: the comparison was linked from the last planted
+  bug, never rebuilt. Rebuilt from the source, the same runs showed none; the run above
+  is from a fresh build.
+- Timing at 109,500 entries (a reader's keys through the Shell, each with a paint, median
+  of seven rounds; old against old in brackets): opening Record +1.6% (+19.6%), a key in
+  quick capture −2.3% (+29%), to Actual −3.7% (−0.5%), j on Actual 0.0% (−1.5%), the
+  rest under a millisecond: all within the noise. Before and after, once the typed text
+  is a description used many times (36,500 entries here) each key takes about 33 s and
+  Tab to the full form about 50 s: quick capture's templates group past entries pair by
+  pair.
+
 ## Finish tui/screens/reports (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

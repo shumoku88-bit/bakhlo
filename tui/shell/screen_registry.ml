@@ -361,21 +361,19 @@ let all =
       };
   ]
 
-let for_route route = List.find_opt (fun (Owner o) -> o.owns route) all
+(* Every route has one owner; an editor that opens over any route owns none. *)
+let for_route route = List.find (fun (Owner o) -> o.owns route) all
 let modal t = List.find_opt (fun (Owner o) -> o.modal (o.get t)) all
 
 let enter route ~focus_day t =
-  match for_route route with
-  | Some (Owner o) -> o.set t (o.enter route ~focus_day (o.get t))
-  | None -> t
+  match for_route route with Owner o -> o.set t (o.enter route ~focus_day (o.get t))
 
 (* Let the route's owner keep its place across a book change. *)
 let book_changed route ~before ~after t =
   match for_route route with
-  | Some (Owner o) ->
+  | Owner o ->
       let value, notice = o.book_changed ~before ~after (o.get t) in
       (o.set t value, notice)
-  | None -> (t, "")
 
 (* A finished publication closes every editor floating over the route. *)
 let dismiss_floating t =

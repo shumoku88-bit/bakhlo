@@ -201,16 +201,12 @@ let pays role = role = Some Locus_roles.Asset || role = Some Locus_roles.Liabili
    its side, else joins that side. Assets and liabilities pay; a Locus without a
    role fills the receiving side first, then the paying side. *)
 let supply roles plan token amount =
+  let kept l = match amount with None -> l.quanta | given -> given in
   if List.exists (fun l -> l.locus = token) plan.lines then
     {
       plan with
       lines =
-        List.map
-          (fun l ->
-            if l.locus = token then
-              { l with quanta = (match amount with Some _ -> amount | None -> l.quanta) }
-            else l)
-          plan.lines;
+        List.map (fun l -> if l.locus = token then { l with quanta = kept l } else l) plan.lines;
     }
   else
     let role = List.assoc_opt token roles in
@@ -234,14 +230,7 @@ let supply roles plan token amount =
           plan with
           lines =
             List.map
-              (fun l ->
-                if l = old then
-                  {
-                    l with
-                    locus = token;
-                    quanta = (match amount with Some _ -> amount | None -> l.quanta);
-                  }
-                else l)
+              (fun l -> if l = old then { l with locus = token; quanta = kept l } else l)
               plan.lines;
         }
     | None -> { plan with lines = plan.lines @ [ { locus = token; quanta = amount; receiving } ] }
@@ -574,7 +563,7 @@ let window options chosen rows =
   let n = List.length options in
   let rows = max 1 rows in
   let start = max 0 (min (n - rows) (chosen - (rows / 2))) in
-  List.filteri (fun i _ -> i >= start && i < start + rows) (List.mapi (fun i x -> (i, x)) options)
+  List.take rows (List.drop start (List.mapi (fun i x -> (i, x)) options))
 
 let view ~book ~width_of ~width ~height t =
   let clip = O.clip_text ~width_of (max 0 width) in
@@ -649,5 +638,5 @@ let view ~book ~width_of ~width ~height t =
   in
   let content = input :: (O.Plain, "") :: body in
   let room = max 0 (height - List.length footer) in
-  let content = List.filteri (fun i _ -> i < room) content in
+  let content = List.take room content in
   content @ List.init (max 0 (room - List.length content)) (fun _ -> (O.Plain, "")) @ footer

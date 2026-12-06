@@ -7,21 +7,11 @@ let file_path ?config_home base_path =
   | None -> Filename.concat (Filename.dirname base_path) "settlements.tsv"
 
 let load_file path =
-  try
-    let exists =
-      try
-        let _ = Unix.lstat path in
-        true
-      with Unix.Unix_error (Unix.ENOENT, _, _) -> false
-    in
-    if exists then of_string (Book_file.read path) else Ok empty
-  with
-  | Book_file.Refused why | Sys_error why -> Error why
-  | Unix.Unix_error (err, fn, arg) ->
-      Error (Printf.sprintf "%s (%s %s)" (Unix.error_message err) fn arg)
+  Book_file.attempt (fun () ->
+      if Book_file.exists path then of_string (Book_file.read path) else Ok empty)
 
 let serialize_row r =
-  let opt_str = function None -> "" | Some s -> s in
+  let opt_str = Option.value ~default:"" in
   String.concat "\t"
     [
       r.id;
@@ -37,26 +27,21 @@ let serialize_row r =
       opt_str r.effective_on;
     ]
 
+(* Replace the file only if it still holds [expected], and only with bytes that
+   read back as [t]. *)
 let save_file path ~expected t =
-  try
-    Book_file.with_writer path (fun () ->
-        match load_file path with
-        | Error why -> Error why
-        | Ok current when current <> expected ->
-            Error "Settlements changed on disk. Reload before retrying."
-        | Ok _ -> (
-            let content =
-              "# settlements.tsv - household commitment trial\n"
-              ^ String.concat "" (List.map (fun r -> serialize_row r ^ "\n") t.rows)
-            in
-            match of_string content with
-            | Error why -> Error why
-            | Ok decoded when decoded <> t ->
-                Error "Settlement serialization would change evidence."
-            | Ok _ ->
-                Book_file.write_atomic path content;
-                Ok ()))
-  with
-  | Book_file.Refused why | Sys_error why -> Error why
-  | Unix.Unix_error (err, fn, arg) ->
-      Error (Printf.sprintf "%s (%s %s)" (Unix.error_message err) fn arg)
+  let ( let* ) = Result.bind in
+  let content =
+    "# settlements.tsv - household commitment trial\n"
+    ^ String.concat "" (List.map (fun r -> serialize_row r ^ "\n") t.rows)
+  in
+  Book_file.attempt (fun () ->
+      Book_file.with_writer path (fun () ->
+          let* current = load_file path in
+          if current <> expected then Error "Settlements changed on disk. Reload before retrying."
+          else
+            let* decoded = of_string content in
+            if decoded <> t then Error "Settlement serialization would change evidence."
+            else (
+              Book_file.write_atomic path content;
+              Ok ())))

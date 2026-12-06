@@ -116,15 +116,11 @@ let open_editor state session =
       { state.screens with editors = Record_editors.open_session session state.screens.editors };
   }
 
-let has_record_draft state =
-  match state.record with None -> false | Some record -> S.has_draft record
-
+let has_record_draft state = Option.fold ~none:false ~some:S.has_draft state.record
 let editor_visible state = state.record_visible
 
 let mode state =
-  match state.record with
-  | None -> Draft.Actual Bakhlo_household.Record.New
-  | Some record -> S.mode record
+  Option.fold ~none:(Draft.Actual Bakhlo_household.Record.New) ~some:S.mode state.record
 
 let sync state =
   match state.workspace.route with
@@ -183,17 +179,15 @@ let finish_publication ~record_publication state session message =
           })
   | _ -> next
 
-let apply_outcome ?published_message ?(record_publication = false) state ~draft result =
-  let published session default_msg =
-    let msg = match published_message with Some m -> m | None -> default_msg in
-    finish_publication ~record_publication state session msg
-  in
+let apply_outcome
+    ?(published_message = "Published and read back. Previous bytes are kept separately.")
+    ?(record_publication = false) state ~draft result =
   let stopped ?(pending = draft.pending) message =
     { draft with blocked = true; pending; message }
   in
   match result with
   | Publication.Published session ->
-      published session "Published and read back. Previous bytes are kept separately."
+      finish_publication ~record_publication state session published_message
   | Publication.Conflict_base_changed ->
       stopped ~pending:None
         (tr "The preview generation changed. Draft retained; reload and review.")
@@ -237,16 +231,8 @@ let reload state =
         message =
           tr "The edited generation changed. Draft retained; discard explicitly and reselect.";
       }
-  | Publication.Reloaded session -> (
-      match state.overlay with
-      | _ ->
-          sync
-            {
-              state with
-              session;
-              blocked = false;
-              message = tr "Reloaded. Unsaved draft retained.";
-            })
+  | Publication.Reloaded session ->
+      sync { state with session; blocked = false; message = tr "Reloaded. Unsaved draft retained." }
   | Publication.Reload_failed why ->
       {
         state with
@@ -305,6 +291,10 @@ let request_discard state =
     in
     { state with overlay = Modal_form form }
 
+(* A new Record or plan is dated on the Selected Day, else on the session's day. *)
+let new_day state =
+  match state.workspace.route with W.Selected_day day -> day | _ -> state.workspace.focus_day
+
 let open_record state =
   if state.blocked then state
   else
@@ -318,14 +308,12 @@ let open_record state =
             tr "A Scheduled draft is retained. Resume or discard it before creating a Record.";
         }
     | _ ->
-        let day =
-          match state.workspace.route with
-          | W.Selected_day day -> day
-          | _ -> state.workspace.focus_day
-        in
         {
           state with
-          record = Some (S.create ~book:state.session.book ~day ~measure:state.workspace.measure ());
+          record =
+            Some
+              (S.create ~book:state.session.book ~day:(new_day state)
+                 ~measure:state.workspace.measure ());
           record_visible = true;
           overlay = No_overlay;
           message = "";
@@ -340,16 +328,12 @@ let open_plan_record state =
         tr "A draft is retained. Resume or discard it before creating a Scheduled occurrence.";
     }
   else
-    let day =
-      match state.workspace.route with W.Selected_day d -> d | _ -> state.workspace.focus_day
-    in
-    let measure = state.workspace.measure in
     {
-      state with
-      screens =
-        (open_editor state
-           (Record_editors.Scheduled_create (Sch.create ~book:state.session.book ~day ~measure)))
-          .screens;
+      (open_editor state
+         (Record_editors.Scheduled_create
+            (Sch.create ~book:state.session.book ~day:(new_day state)
+               ~measure:state.workspace.measure)))
+      with
       record_visible = false;
       message = "";
     }

@@ -63,6 +63,13 @@ val restore_copy : source:string -> target:string -> unit
 val read : string -> string
 (** File primitives shared by the Shell's configuration writers. *)
 
+val exists : string -> bool
+(** Whether something has this name; any error but "no such file" is raised. *)
+
+val attempt : (unit -> ('a, string) result) -> ('a, string) result
+(** [f ()], with a refusal or file error as its one-line [Error]:
+    "Permission denied (open config/daily-pace.tsv)". *)
+
 val write_new : string -> string -> unit
 (** Create a file with these bytes, sent to the drive and read back but not yet
     durable: a full sync of its directory must follow before it is reported. *)

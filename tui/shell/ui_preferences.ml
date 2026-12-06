@@ -119,17 +119,15 @@ let palette = function
             |];
         }
 
+(* $BAKHLO_CONFIG_HOME, else $XDG_CONFIG_HOME/bakhlo, else ~/.config/bakhlo; an
+   empty variable counts as unset. *)
 let home_from_environment ~bakhlo ~xdg ~home =
-  match bakhlo with
-  | Some path when path <> "" -> Some path
-  | Some _ | None -> (
-      match xdg with
-      | Some path when path <> "" -> Some (Filename.concat path "bakhlo")
-      | Some _ | None -> (
-          match home with
-          | Some path when path <> "" ->
-              Some (Filename.concat (Filename.concat path ".config") "bakhlo")
-          | Some _ | None -> None))
+  let set = function Some "" | None -> None | path -> path in
+  match (set bakhlo, set xdg, set home) with
+  | Some path, _, _ -> Some path
+  | None, Some path, _ -> Some (Filename.concat path "bakhlo")
+  | None, None, Some path -> Some (Filename.concat (Filename.concat path ".config") "bakhlo")
+  | None, None, None -> None
 
 let configured_home explicit =
   match explicit with
@@ -185,28 +183,26 @@ let save_theme ?config_home theme =
   match configured_home config_home with
   | None -> Error "ui-config-home-unavailable"
   | Some home -> (
-      let filename = Filename.concat home "ui-theme" in
-      let temporary = ref None in
-      try
+      (* Written to a temporary file, synced, then renamed over ui-theme; a failure
+         leaves no temporary file behind. *)
+      let failed = Error "ui-theme-save-failed" in
+      match
         ensure_directory home;
-        let temp_path, channel =
-          Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o600 ~temp_dir:home "ui-theme-"
-            ".tmp"
-        in
-        temporary := Some temp_path;
-        let descriptor = Unix.descr_of_out_channel channel in
-        (try
-           output_string channel (theme_id theme ^ "\n");
-           flush channel;
-           Unix.fsync descriptor;
-           close_out channel
-         with exn ->
-           close_out_noerr channel;
-           raise exn);
-        Unix.rename temp_path filename;
-        Ok ()
-      with Unix.Unix_error _ | Sys_error _ ->
-        (match !temporary with
-        | None -> ()
-        | Some path -> ( try Unix.unlink path with Unix.Unix_error _ -> ()));
-        Error "ui-theme-save-failed")
+        Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o600 ~temp_dir:home "ui-theme-" ".tmp"
+      with
+      | exception (Unix.Unix_error _ | Sys_error _) -> failed
+      | temp_path, channel -> (
+          try
+            (try
+               output_string channel (theme_id theme ^ "\n");
+               flush channel;
+               Unix.fsync (Unix.descr_of_out_channel channel);
+               close_out channel
+             with exn ->
+               close_out_noerr channel;
+               raise exn);
+            Unix.rename temp_path (Filename.concat home "ui-theme");
+            Ok ()
+          with Unix.Unix_error _ | Sys_error _ ->
+            (try Unix.unlink temp_path with Unix.Unix_error _ -> ());
+            failed))

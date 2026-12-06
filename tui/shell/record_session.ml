@@ -303,79 +303,62 @@ let remainder_hint ~book t =
 (* New postings put the focus on the first action, as after a remainder fill. *)
 let with_rows t rows = settle { t with rows; focus = action_start { t with rows } }
 
+(* Put what the postings leave unbalanced on the one suspense row, adding that row
+   if there is none. Every row must already be complete; admitting suspense is
+   confirmed first. *)
 let fill_unresolved_remainder ~book t =
+  let approved locus =
+    match B.approved_loci book with None -> true | Some loci -> List.mem locus loci
+  in
+  let checked i row =
+    let locus = String.trim row.locus in
+    if locus = "" then
+      Error (tr "Complete every current Locus before filling the unresolved remainder.")
+    else if not (approved locus) then Error (tr "Every current posting must use an admitted Locus.")
+    else
+      match parse_row_amount ~book ~measure:t.measure row.amount with
+      | Ok amount -> Ok amount
+      | Error "zero" ->
+          Error
+            (tr "Complete every current nonzero amount before filling the unresolved remainder.")
+      | Error _ ->
+          Error
+            (Ui_text.format_message
+               "Posting %d amount '%s' is not a valid nonzero amount for unresolved remainder \
+                assistance."
+               (i + 1) row.amount)
+  in
   if t.measure = "" then
     with_notice t (tr "Enter a valid Measure before filling the unresolved remainder.")
+  else if not (approved "suspense") then { t with phase = Enabling; notice = "" }
   else
-    let is_approved locus =
-      match B.approved_loci book with None -> true | Some list -> List.mem locus list
-    in
-    if not (is_approved "suspense") then { t with phase = Enabling; notice = "" }
-    else
-      let rec check_rows idx sum count_suspense susp_idx = function
-        | [] -> Ok (sum, count_suspense, susp_idx)
-        | row :: rest -> (
-            let locus = String.trim row.locus in
-            if locus = "" then
-              Error (tr "Complete every current Locus before filling the unresolved remainder.")
-            else if not (is_approved locus) then
-              Error (tr "Every current posting must use an admitted Locus.")
+    let checks = List.mapi checked t.rows in
+    match List.find_map (function Error why -> Some why | Ok _ -> None) checks with
+    | Some why -> with_notice t why
+    | None -> (
+        let amounts = List.filter_map Result.to_option checks in
+        let sum = List.fold_left Z.add Z.zero amounts in
+        let is_suspense row = String.trim row.locus = "suspense" in
+        let signed amount = format_signed ~book ~measure:t.measure amount in
+        match List.find_index is_suspense t.rows with
+        | _ when List.length (List.filter is_suspense t.rows) > 1 ->
+            with_notice t (tr "Keep at most one unresolved posting before using this action.")
+        | _ when Z.equal sum Z.zero ->
+            with_notice t
+              (tr "This Movement is already balanced; there is no unresolved remainder.")
+        | None when List.length t.rows >= 6 ->
+            with_notice t (tr "No row is available for the unresolved remainder.")
+        | None ->
+            with_rows t
+              (t.rows @ [ { key = None; locus = "suspense"; amount = signed (Z.neg sum) } ])
+        | Some at ->
+            let adjusted = Z.sub (List.nth amounts at) sum in
+            if Z.equal adjusted Z.zero then with_rows t (List.filteri (fun i _ -> i <> at) t.rows)
             else
-              match parse_row_amount ~book ~measure:t.measure row.amount with
-              | Error "zero" ->
-                  Error
-                    (tr
-                       "Complete every current nonzero amount before filling the unresolved \
-                        remainder.")
-              | Error _ ->
-                  Error
-                    (Ui_text.format_message
-                       "Posting %d amount '%s' is not a valid nonzero amount for unresolved \
-                        remainder assistance."
-                       (idx + 1) row.amount)
-              | Ok amt ->
-                  let is_susp = locus = "suspense" in
-                  let new_count = if is_susp then count_suspense + 1 else count_suspense in
-                  let new_susp_idx = if is_susp then Some idx else susp_idx in
-                  check_rows (idx + 1) (Z.add sum amt) new_count new_susp_idx rest)
-      in
-      match check_rows 0 Z.zero 0 None t.rows with
-      | Error msg -> with_notice t msg
-      | Ok (_, count_susp, _) when count_susp > 1 ->
-          with_notice t (tr "Keep at most one unresolved posting before using this action.")
-      | Ok (sum, _, _) when Z.equal sum Z.zero ->
-          with_notice t (tr "This Movement is already balanced; there is no unresolved remainder.")
-      | Ok (sum, _, susp_idx_opt) -> (
-          let adjustment = Z.neg sum in
-          match susp_idx_opt with
-          | None ->
-              if List.length t.rows >= 6 then
-                with_notice t (tr "No row is available for the unresolved remainder.")
-              else
-                let new_row =
-                  {
-                    key = None;
-                    locus = "suspense";
-                    amount = format_signed ~book ~measure:t.measure adjustment;
-                  }
-                in
-                with_rows t (t.rows @ [ new_row ])
-          | Some idx -> (
-              let row = List.nth t.rows idx in
-              match parse_row_amount ~book ~measure:t.measure row.amount with
-              | Error _ -> with_notice t (tr "The existing unresolved amount is not valid.")
-              | Ok current ->
-                  let adjusted = Z.add current adjustment in
-                  if Z.equal adjusted Z.zero then
-                    with_rows t (List.filteri (fun i _ -> i <> idx) t.rows)
-                  else
-                    with_rows t
-                      (List.mapi
-                         (fun i r ->
-                           if i = idx then
-                             { r with amount = format_signed ~book ~measure:t.measure adjusted }
-                           else r)
-                         t.rows)))
+              with_rows t
+                (List.mapi
+                   (fun i r -> if i = at then { r with amount = signed adjusted } else r)
+                   t.rows))
 
 let after_unresolved_enabled ~book t =
   let base = { t with phase = Form; notice = "" } in
@@ -456,7 +439,7 @@ let notice_lines ~dimensions:(width, height) ~width_of t =
   if capacity = 0 then []
   else if List.length rows <= capacity then rows
   else
-    List.filteri (fun i _ -> i < capacity - 1) rows
+    List.take (capacity - 1) rows
     @ [ O.clip_text ~width_of room (tr "More feedback; enlarge terminal.") ]
 
 let review_geometry ~book ~dimensions:(width, height) ~width_of t review =
@@ -489,13 +472,9 @@ let scroll_review ~book ~dimensions ~width_of t delta endpoint =
       { t with phase = Review { review with scroll = max 0 (min last next) } }
 
 let safe_text text =
-  let valid = ref true in
   Uutf.String.fold_utf_8
-    (fun () _ -> function
-      | `Uchar c -> if not (Line_edit.printable c) then valid := false
-      | `Malformed _ -> valid := false)
-    () text;
-  !valid
+    (fun ok _ -> function `Uchar c -> ok && Line_edit.printable c | `Malformed _ -> false)
+    true text
 
 let is_date_char = function '0' .. '9' | '-' | '/' | '.' -> true | _ -> false
 
@@ -791,558 +770,392 @@ let action_line ~width_of width t =
 let inner_line ~width_of ~width style text =
   (style, "│" ^ O.pad ~width_of (max 0 (width - 2)) text ^ "│")
 
+(* A panel of rows inside a Record pane, its borders touching the text. *)
+let panel ~width_of ~width ~style ?bottom title rows =
+  (O.panel_border ~inset:0 ~width_of ~width ~style title :: rows)
+  @ [ O.panel_bottom ~width_of ~width ~style ?title:bottom () ]
+
+let blank_inner ~width_of ~width n =
+  List.init (max 0 n) (fun _ -> inner_line ~width_of ~width O.Plain "")
+
+(* An input field's style: its caret's cell inside the border, else [otherwise]. *)
+let field_style caret otherwise = match caret with Some c -> O.Input (1 + c) | None -> otherwise
+
+(* " ▲" when rows are hidden above the shown ones, " ▼" when below. *)
+let more ~start ~shown ~total =
+  (if start > 0 then " ▲" else "") ^ if start + shown < total then " ▼" else ""
+
+(* Exactly [height] rows: cut, or padded with blank ones. *)
+let fit ~width_of ~width height rows =
+  List.take height rows
+  @ List.init (max 0 (height - List.length rows)) (fun _ -> (O.Plain, O.pad ~width_of width ""))
+
 (* LOAM quick capture: a bounded framed modal with the footer inside the frame.
    The frame's border shifts the caret one cell to the right. *)
 let quick_modal ~book ~(surface : Quick_capture.surface) ~width_of q =
-  let framed = surface.framed in
-  let width = if framed then max 0 (surface.width - 2) else surface.width in
-  let height = if framed then max 0 (surface.height - 2) else surface.height in
-  let rows = Quick_capture.view ~book ~width_of ~width ~height q in
-  if not framed then rows
+  if not surface.framed then
+    Quick_capture.view ~book ~width_of ~width:surface.width ~height:surface.height q
   else
-    let shift (style, text) =
-      match style with O.Input cell -> (O.Input (cell + 1), text) | _ -> (style, text)
-    in
-    [ O.panel_border ~inset:0 ~width_of ~width:surface.width ~style:O.Focused_frame (tr "Record") ]
-    @ List.map
-        (fun (style, text) ->
-          let style, text = shift (style, text) in
-          inner_line ~width_of ~width:surface.width style text)
-        rows
-    @ [ O.panel_bottom ~width_of ~width:surface.width ~style:O.Focused_frame () ]
+    Quick_capture.view ~book ~width_of
+      ~width:(max 0 (surface.width - 2))
+      ~height:(max 0 (surface.height - 2))
+      q
+    |> List.map (fun (style, text) ->
+        let style = match style with O.Input cell -> O.Input (cell + 1) | style -> style in
+        inner_line ~width_of ~width:surface.width style text)
+    |> panel ~width_of ~width:surface.width ~style:O.Focused_frame (tr "Record")
 
-let original_amount_screen ~book:_ ~dimensions:(width, height) ~width_of t (ed : original_editor) =
+let original_amount_screen ~dimensions:(width, height) ~width_of t (ed : original_editor) =
   let width = max 0 width and height = max 0 height in
   let raw style text = (style, O.pad ~width_of width text) in
-  let title_row = raw O.Heading (tr "Record / Original amount") in
-  let feedback = notice_lines ~dimensions:(width, height) ~width_of t in
-  let feedback_rows = List.map (raw O.Status) feedback in
-  let nav1 = tr "Tab/Shift-Tab focus   [Enter] next/attach" in
-  let nav2 = tr "Ctrl-D clear   Ctrl-O return   [Esc] cancel" in
-  let navigation = [ raw O.Chrome nav1; raw O.Chrome nav2 ] in
-  let footer_h = List.length navigation + List.length feedback_rows in
-  let avail = max 0 (height - 1 - footer_h) in
-  let m_text, m_caret =
-    field_text ~width_of (width - 2) (ed.field = Original_measure) t.cursor "Measure" ed.measure
-  in
-  let a_text, a_caret =
-    field_text ~width_of (width - 2) (ed.field = Original_amount) t.cursor "Amount" ed.amount
-  in
-  let m_s = match m_caret with Some c -> O.Input (1 + c) | None -> O.Plain in
-  let a_s = match a_caret with Some c -> O.Input (1 + c) | None -> O.Plain in
-  let fields_panel =
+  let feedback = List.map (raw O.Status) (notice_lines ~dimensions:(width, height) ~width_of t) in
+  let navigation =
     [
-      O.panel_border ~inset:0 ~width_of ~width ~style:O.Focused_frame (tr "Original amount");
-      inner_line ~width_of ~width m_s m_text;
-      inner_line ~width_of ~width a_s a_text;
-      O.panel_bottom ~width_of ~width ~style:O.Focused_frame ();
+      raw O.Chrome (tr "Tab/Shift-Tab focus   [Enter] next/attach");
+      raw O.Chrome (tr "Ctrl-D clear   Ctrl-O return   [Esc] cancel");
     ]
   in
-  let meaning_h = max 0 (avail - 4) in
-  let meaning_panel =
+  let field which label value =
+    let text, caret = field_text ~width_of (width - 2) (ed.field = which) t.cursor label value in
+    inner_line ~width_of ~width (field_style caret O.Plain) text
+  in
+  let fields =
+    panel ~width_of ~width ~style:O.Focused_frame (tr "Original amount")
+      [ field Original_measure "Measure" ed.measure; field Original_amount "Amount" ed.amount ]
+  in
+  (* What the amount means, when a panel of at least one line fits under the fields. *)
+  let meaning_h = max 0 (height - 1 - List.length navigation - List.length feedback - 4) in
+  let meaning =
     if meaning_h < 3 then []
     else
-      let expl =
-        [
-          tr "Merchant/card amount; not another posting.";
-          tr "No FX inference or Movement Measure change.";
-          tr "Attach to draft; Publish later in Preview.";
-        ]
+      let lines =
+        List.concat_map
+          (O.wrap_text ~width_of (max 1 (width - 4)))
+          [
+            tr "Merchant/card amount; not another posting.";
+            tr "No FX inference or Movement Measure change.";
+            tr "Attach to draft; Publish later in Preview.";
+          ]
+        |> List.take (meaning_h - 2)
       in
-      let cap = max 0 (meaning_h - 2) in
-      let expl_lines = List.concat_map (O.wrap_text ~width_of (max 1 (width - 4))) expl in
-      let shown_expl = List.filteri (fun i _ -> i < cap) expl_lines in
-      let expl_rows = List.map (fun s -> inner_line ~width_of ~width O.Chrome s) shown_expl in
-      let pad_len = max 0 (cap - List.length expl_rows) in
-      let pad_rows = List.init pad_len (fun _ -> inner_line ~width_of ~width O.Plain "") in
-      [ O.panel_border ~inset:0 ~width_of ~width ~style:O.Frame (tr "Meaning") ]
-      @ expl_rows @ pad_rows
-      @ [ O.panel_bottom ~width_of ~width ~style:O.Frame () ]
+      panel ~width_of ~width ~style:O.Frame (tr "Meaning")
+        (List.map (inner_line ~width_of ~width O.Chrome) lines
+        @ blank_inner ~width_of ~width (meaning_h - 2 - List.length lines))
   in
-  let all_rows = [ title_row ] @ fields_panel @ meaning_panel @ feedback_rows @ navigation in
-  List.filteri (fun i _ -> i < height) all_rows
-  @ List.init (max 0 (height - List.length all_rows)) (fun _ -> raw O.Plain "")
+  fit ~width_of ~width height
+    ((raw O.Heading (tr "Record / Original amount") :: fields) @ meaning @ feedback @ navigation)
+
+(* LOAM unresolvedEnableView: one vocabulary admission, not a Movement. *)
+let enabling_screen ~width_of ~width ~height t =
+  let raw style text = (style, O.pad ~width_of width text) in
+  let box title lines h =
+    Ui_panel.frame_rows ~inset:0 ~width_of ~width ~height:h ~focused:true ~title lines
+  in
+  let footer =
+    (if t.notice = "" then [ raw O.Plain "" ]
+     else List.map (raw O.Status) (O.wrap_text ~width_of (max 1 width) t.notice))
+    @ [
+        raw O.Active "[Enable unresolved recording]";
+        raw O.Chrome "[Enter] enable [e/E] return";
+        raw O.Chrome "[Backspace] return [Esc] hold draft";
+      ]
+  in
+  let meaning =
+    List.concat_map
+      (fun text ->
+        List.map (fun l -> (O.Chrome, l)) (O.wrap_text ~width_of (max 1 (width - 2)) text))
+      [
+        "This does not record the Movement.";
+        "No Measure change or category guessing.";
+        "Return to draft; Preview before Publish.";
+      ]
+  in
+  let available = max 0 (height - List.length footer - 1 - 3) in
+  let body =
+    raw O.Heading "Unresolved recording / Enable"
+    :: box "Household vocabulary" [ (O.Plain, "Admit ordinary Locus: suspense.") ] 3
+    @ if available >= 3 then box "Not a Movement publication" meaning available else []
+  in
+  fit ~width_of ~width (max 0 (height - List.length footer)) body @ footer
+
+let title t ~previewing =
+  match (previewing, t.mode) with
+  | true, (A.Plan_new | A.Plan_edit _) -> tr "Scheduled / Preview"
+  | true, A.Actual _ -> tr "Record / Preview"
+  | false, A.Plan_new -> tr "Scheduled / Create"
+  | false, A.Plan_edit _ -> tr "Scheduled / Edit"
+  | false, A.Actual R.New -> tr "Record / Edit"
+  | false, A.Actual (R.Edit _) -> tr "Correction / Edit"
+  | false, A.Actual (R.Pay _) -> tr "Scheduled / Complete"
+
+let navigation ~width t ~previewing =
+  let original = if is_plan t then "" else "  C-o original" in
+  match (previewing, width < 50) with
+  | false, true ->
+      [
+        tr "Tab field  Enter next / Preview";
+        tr ("C-n/d rows  C-u remainder" ^ original ^ "  Esc draft");
+      ]
+  | false, false ->
+      [
+        tr "Tab/Shift-Tab field  Enter next / Preview";
+        tr ("C-n/d rows  C-u remainder" ^ original ^ "  Esc hold draft");
+      ]
+  | true, true -> [ tr "↑↓ review  PgUp/Dn  Home/End"; tr "Tab action  Enter choose  Esc hold" ]
+  | true, false ->
+      [ tr "↑↓ review  PgUp/Dn page  Home/End"; tr "Tab action  Enter choose  Esc hold draft" ]
+
+let review_screen ~book ~width_of ~width ~height t review ~title ~navigation =
+  let raw style text = (style, O.pad ~width_of width text) in
+  let feedback = notice_lines ~dimensions:(width, height) ~width_of t in
+  let gate =
+    if height >= 14 then
+      [
+        raw O.Chrome (tr "Publication gate");
+        raw O.Chrome ("  " ^ tr "recheck evidence + Locus admission");
+      ]
+    else []
+  in
+  let action = if height >= 7 then [ raw O.Heading (action_line ~width_of width t) ] else [] in
+  let footer = List.map (raw O.Status) feedback @ gate @ action @ navigation in
+  (* The title row and the panel's two borders take three rows. *)
+  let capacity = max 3 (height - List.length footer - 1) - 2 in
+  let shown_capacity, lines, scroll, _ =
+    review_geometry ~book ~dimensions:(width, height) ~width_of t review
+  in
+  let shown_capacity = min capacity shown_capacity in
+  let shown =
+    List.take shown_capacity (List.drop scroll lines)
+    |> List.map (fun (style, text) -> inner_line ~width_of ~width style text)
+  in
+  let total = List.length lines in
+  let bottom =
+    Printf.sprintf "%d/%d lines%s"
+      (min total (scroll + shown_capacity))
+      total
+      (more ~start:scroll ~shown:shown_capacity ~total)
+  in
+  let movement =
+    panel ~width_of ~width ~style:O.Focused_frame ~bottom (tr "Movement / signed postings")
+      (shown @ blank_inner ~width_of ~width (capacity - List.length shown))
+  in
+  fit ~width_of ~width height ((raw O.Heading title :: movement) @ footer)
+
+let movement_panel ~width_of ~width t =
+  let field index label value =
+    let text, caret = field_text ~width_of (width - 2) (t.focus = index) t.cursor label value in
+    inner_line ~width_of ~width (field_style caret O.Plain) text
+  in
+  let description =
+    if is_plan t then
+      inner_line ~width_of ~width O.Plain
+        (O.pad ~width_of (min 13 (max 0 ((width - 2) / 2))) (tr "Description" ^ ":")
+        ^ " " ^ tr "(not applicable)")
+    else field 1 "Description" t.description
+  in
+  panel ~width_of ~width
+    ~style:(if t.focus < 3 then O.Focused_frame else O.Frame)
+    (tr "Movement")
+    [
+      field 0 (if date_kept t then "Date (kept)" else "Date") t.day;
+      description;
+      field 2 "Measure" t.measure;
+    ]
+
+(* The rows around the focused posting, two fields each. *)
+let postings_panel ~width_of ~width ~height t =
+  let focused = t.focus >= 3 && t.focus < action_start t in
+  let cap = max 1 (max 0 (height - 3) / 2) in
+  let active = if focused then (t.focus - 3) / 2 else 0 in
+  let count = List.length t.rows in
+  let start = min (max 0 (count - cap)) (max 0 (active - cap + 1)) in
+  let field index label value otherwise =
+    let text, caret = field_text ~width_of (width - 2) (t.focus = index) t.cursor label value in
+    inner_line ~width_of ~width (field_style caret otherwise) text
+  in
+  let rows =
+    List.take cap (List.drop start t.rows)
+    |> List.mapi (fun i row ->
+        let n = start + i in
+        [
+          field (3 + (2 * n)) (Ui_text.format_message "Posting %d" (n + 1)) row.locus O.Plain;
+          field (4 + (2 * n)) "Amount" row.amount (if row.amount = "" then O.Plain else O.Heading);
+        ])
+    |> List.concat
+  in
+  let context =
+    inner_line ~width_of ~width O.Chrome
+      (O.clip_text ~width_of (width - 2)
+         (Ui_text.format_message "Signed %s · decimal scale per Measure" t.measure))
+  in
+  let bottom =
+    Printf.sprintf "%d/%d rows%s"
+      (min count (start + cap))
+      count
+      (more ~start ~shown:cap ~total:count)
+  in
+  panel ~width_of ~width
+    ~style:(if focused then O.Focused_frame else O.Frame)
+    ~bottom (tr "Postings")
+    (rows @ blank_inner ~width_of ~width (height - 3 - List.length rows) @ [ context ])
+
+(* The admitted Loci matching the focused Locus field, around the chosen one. *)
+let candidates_panel ~book ~width_of ~width ~height t =
+  let focused = is_locus t in
+  let cap = max 0 (height - 4) in
+  let choices = candidates ~book t in
+  let count = List.length choices in
+  let chosen = if count = 0 then 0 else t.candidate mod count in
+  let start = min (max 0 (count - cap)) (max 0 (chosen - cap + 1)) in
+  let line style text =
+    inner_line ~width_of ~width style (O.clip_text ~width_of (width - 2) text)
+  in
+  let named id = match B.label book id with "" -> id | label -> id ^ "  " ^ label in
+  let lines =
+    if count = 0 then [ inner_line ~width_of ~width O.Chrome (tr "No matching Locus") ]
+    else
+      List.take cap (List.drop start choices)
+      |> List.mapi (fun i id ->
+          if focused && start + i = chosen then line O.Plain ("> " ^ named id)
+          else line O.Chrome ("  " ^ named id))
+  in
+  let help =
+    if not focused then tr "Focus a Locus field"
+    else if count = 0 then tr "No matching Locus"
+    else
+      match B.label book (List.nth choices chosen) with
+      | "" -> "↑/↓ choose · Enter accept"
+      | label -> "↳ " ^ label
+  in
+  let bottom =
+    if count = 0 then "0 candidates"
+    else Printf.sprintf "%d/%d%s" (chosen + 1) count (more ~start ~shown:cap ~total:count)
+  in
+  panel ~width_of ~width
+    ~style:(if focused then O.Focused_frame else O.Frame)
+    ~bottom (tr "Locus candidates")
+    (lines
+    @ blank_inner ~width_of ~width (height - 4 - List.length lines)
+    @ [ line O.Chrome help; inner_line ~width_of ~width O.Chrome (tr "Admitted Locus only") ])
+
+(* Every field in one scrolled panel, for a narrow or short pane. *)
+let fields_panel ~book ~width_of ~width ~capacity t =
+  let field style index label value =
+    let text, caret = field_text ~width_of (width - 2) (t.focus = index) t.cursor label value in
+    inner_line ~width_of ~width (field_style caret (if value = "" then O.Plain else style)) text
+  in
+  let numbered =
+    (if is_plan t then
+       [ (0, field O.Plain 0 "Date" t.day); (2, field O.Plain 2 "Measure" t.measure) ]
+     else
+       [
+         (0, field O.Plain 0 (if date_kept t then "Date (kept)" else "Date") t.day);
+         (1, field O.Plain 1 "Description" t.description);
+         (2, field O.Plain 2 "Measure" t.measure);
+       ])
+    @ List.concat
+        (List.mapi
+           (fun i row ->
+             let locus = 3 + (2 * i) and amount = 4 + (2 * i) in
+             [
+               (locus, field O.Plain locus (Ui_text.format_message "Posting %d" (i + 1)) row.locus);
+               (amount, field O.Heading amount "Amount" row.amount);
+             ])
+           t.rows)
+  in
+  let fields = List.map snd numbered in
+  let total = List.length fields in
+  (* With room, the last row says which Locus the focused field would take. *)
+  let field_capacity = if capacity >= 3 then capacity - 1 else capacity in
+  let selected =
+    match List.find_index (fun (index, _) -> index = t.focus) numbered with
+    | Some i -> i
+    | None -> min (max 0 (total - 1)) t.focus
+  in
+  let start = max 0 (min (max 0 (total - field_capacity)) (selected - field_capacity + 1)) in
+  let shown = List.take field_capacity (List.drop start fields) in
+  let summary =
+    let choices = candidates ~book t in
+    if not (is_locus t) then tr "Locus: focus a Locus field"
+    else if choices = [] then tr "Locus: no matching candidate"
+    else
+      let id = List.nth choices (t.candidate mod List.length choices) in
+      "↑/↓ Enter: " ^ match B.label book id with "" -> id | label -> id ^ "  " ^ label
+  in
+  let content =
+    if capacity >= 3 then
+      shown @ [ inner_line ~width_of ~width O.Chrome (O.clip_text ~width_of (width - 2) summary) ]
+    else shown
+  in
+  let bottom =
+    Printf.sprintf "%d/%d fields%s"
+      (min total (start + field_capacity))
+      total
+      (more ~start ~shown:field_capacity ~total)
+  in
+  panel ~width_of ~width ~style:O.Focused_frame ~bottom (tr "Fields")
+    (content @ blank_inner ~width_of ~width (capacity - List.length content))
+
+(* The Movement panel over postings and candidates side by side (wide) or
+   stacked; the single Fields panel when they do not fit. *)
+let form_screen ~book ~width_of ~width ~height t ~title ~navigation =
+  let raw style text = (style, O.pad ~width_of width text) in
+  let original =
+    if is_plan t then []
+    else
+      let summary =
+        match t.original_amount with
+        | None -> tr "Original amount: (none)   Ctrl-O add"
+        | Some (m, q) -> tr "Original amount: " ^ B.format book m q ^ " " ^ m ^ tr "   Ctrl-O edit"
+      in
+      let target =
+        match t.mode with A.Actual (R.Edit e) -> "Target: " ^ O.visible e.B.id ^ "   " | _ -> ""
+      in
+      [ raw O.Chrome (target ^ summary) ]
+  in
+  let action = if height >= 7 then [ raw O.Heading (action_line ~width_of width t) ] else [] in
+  let footer =
+    List.map (raw O.Status) (notice_lines ~dimensions:(width, height) ~width_of t)
+    @ original @ action @ navigation
+  in
+  let room = height - List.length footer - 1 in
+  let pane_height = max 0 room - 5 in
+  let wide = width >= 72 in
+  let body =
+    if wide && pane_height >= 7 then
+      let left = width * 3 / 5 in
+      let right = width - left - 1 in
+      movement_panel ~width_of ~width t
+      @ List.map2
+          (fun (left_style, left_text) (right_style, right_text) ->
+            ( O.Columns (left, left_style, right_style),
+              O.pad ~width_of left left_text ^ " " ^ O.pad ~width_of right right_text ))
+          (postings_panel ~width_of ~width:left ~height:pane_height t)
+          (candidates_panel ~book ~width_of ~width:right ~height:pane_height t)
+    else if (not wide) && pane_height >= 11 then
+      movement_panel ~width_of ~width t
+      @ postings_panel ~width_of ~width ~height:(pane_height - 6) t
+      @ candidates_panel ~book ~width_of ~width ~height:6 t
+    else fields_panel ~book ~width_of ~width ~capacity:(max 3 room - 2) t
+  in
+  fit ~width_of ~width height ((raw O.Heading title :: body) @ footer)
 
 let screen ?surface ~book ~dimensions:(width, height) ~width_of t =
   let width = max 0 width and height = max 0 height in
-  let raw style text = (style, O.pad ~width_of width text) in
   let t = { t with notice = remainder_hint ~book t } in
+  let raw style text = (style, O.pad ~width_of width text) in
+  let previewing = match t.phase with Review _ -> true | _ -> false in
+  let title = title t ~previewing in
+  let navigation = List.map (raw O.Chrome) (navigation ~width t ~previewing) in
   match t.phase with
   | Quick q ->
       (* The quick capture is one bounded modal; the Shell places it. *)
       quick_modal ~book
         ~surface:(Option.value ~default:(Quick_capture.surface (width, height)) surface)
         ~width_of q
-  | Enabling ->
-      (* LOAM unresolvedEnableView: one vocabulary admission, not a Movement. *)
-      let box title lines h =
-        Ui_panel.frame_rows ~inset:0 ~width_of ~width ~height:h ~focused:true ~title lines
-      in
-      let feedback =
-        if t.notice = "" then [ raw O.Plain "" ]
-        else List.map (raw O.Status) (O.wrap_text ~width_of (max 1 width) t.notice)
-      in
-      let footer =
-        feedback
-        @ [
-            raw O.Active "[Enable unresolved recording]";
-            raw O.Chrome "[Enter] enable [e/E] return";
-            raw O.Chrome "[Backspace] return [Esc] hold draft";
-          ]
-      in
-      let meaning =
-        List.concat_map
-          (fun text ->
-            List.map (fun l -> (O.Chrome, l)) (O.wrap_text ~width_of (max 1 (width - 2)) text))
-          [
-            "This does not record the Movement.";
-            "No Measure change or category guessing.";
-            "Return to draft; Preview before Publish.";
-          ]
-      in
-      let available = max 0 (height - List.length footer - 1 - 3) in
-      let body =
-        raw O.Heading "Unresolved recording / Enable"
-        :: box "Household vocabulary" [ (O.Plain, "Admit ordinary Locus: suspense.") ] 3
-        @ if available >= 3 then box "Not a Movement publication" meaning available else []
-      in
-      let body = List.filteri (fun i _ -> i < height - List.length footer) body in
-      body
-      @ List.init (max 0 (height - List.length footer - List.length body)) (fun _ -> raw O.Plain "")
-      @ footer
-  | Form | Original _ | Review _ -> (
-      let review = match t.phase with Review review -> Some review | _ -> None in
-      let navigation =
-        match review with
-        | None ->
-            let orig_nav = if is_plan t then "" else "  C-o original" in
-            if width < 50 then
-              [
-                tr "Tab field  Enter next / Preview";
-                tr ("C-n/d rows  C-u remainder" ^ orig_nav ^ "  Esc draft");
-              ]
-            else
-              [
-                tr "Tab/Shift-Tab field  Enter next / Preview";
-                tr ("C-n/d rows  C-u remainder" ^ orig_nav ^ "  Esc hold draft");
-              ]
-        | Some _ ->
-            if width < 50 then
-              [ tr "↑↓ review  PgUp/Dn  Home/End"; tr "Tab action  Enter choose  Esc hold" ]
-            else
-              [
-                tr "↑↓ review  PgUp/Dn page  Home/End";
-                tr "Tab action  Enter choose  Esc hold draft";
-              ]
-      in
-      let navigation = List.map (raw O.Chrome) navigation in
-      let title =
-        match (review, t.mode) with
-        | Some _, A.Plan_new | Some _, A.Plan_edit _ -> tr "Scheduled / Preview"
-        | Some _, _ -> tr "Record / Preview"
-        | None, A.Plan_new -> tr "Scheduled / Create"
-        | None, A.Plan_edit _ -> tr "Scheduled / Edit"
-        | None, A.Actual R.New -> tr "Record / Edit"
-        | None, A.Actual (R.Edit _) -> tr "Correction / Edit"
-        | None, A.Actual (R.Pay _) -> tr "Scheduled / Complete"
-      in
-      if width < 4 || height < 4 then
-        let rows = raw O.Heading title :: navigation in
-        List.filteri (fun i _ -> i < height) rows
-        @ List.init (max 0 (height - List.length rows)) (fun _ -> raw O.Plain "")
-      else
-        match review with
-        | Some review ->
-            let feedback = notice_lines ~dimensions:(width, height) ~width_of t in
-            let action_height = if height >= 7 then 1 else 0 in
-            let gate_height = if height >= 14 then 2 else 0 in
-            let nav_height = List.length navigation in
-            let footer_height = List.length feedback + gate_height + action_height + nav_height in
-            (* title row (1) + panel borders (2) *)
-            let panel_height = max 3 (height - footer_height - 1) in
-            let capacity = max 0 (panel_height - 2) in
-            let shown_capacity, lines, scroll, _ =
-              review_geometry ~book ~dimensions:(width, height) ~width_of t review
-            in
-            let shown_capacity = min capacity shown_capacity in
-            let shown =
-              lines |> List.filteri (fun i _ -> i >= scroll && i < scroll + shown_capacity)
-            in
-            let shown_rows =
-              List.map (fun (style, text) -> inner_line ~width_of ~width style text) shown
-            in
-            let pad_rows =
-              List.init
-                (max 0 (capacity - List.length shown_rows))
-                (fun _ -> inner_line ~width_of ~width O.Plain "")
-            in
-            let more =
-              (if scroll > 0 then " ▲" else "")
-              ^ if scroll + shown_capacity < List.length lines then " ▼" else ""
-            in
-            let bottom =
-              Printf.sprintf "%d/%d lines%s"
-                (min (List.length lines) (scroll + shown_capacity))
-                (List.length lines) more
-            in
-            let panel =
-              [
-                O.panel_border ~inset:0 ~width_of ~width ~style:O.Focused_frame
-                  (tr "Movement / signed postings");
-              ]
-              @ shown_rows @ pad_rows
-              @ [ O.panel_bottom ~width_of ~width ~style:O.Focused_frame ~title:bottom () ]
-            in
-            let gate_rows =
-              if gate_height = 0 then []
-              else
-                [
-                  raw O.Chrome (tr "Publication gate");
-                  raw O.Chrome ("  " ^ tr "recheck evidence + Locus admission");
-                ]
-            in
-            let feedback_rows = List.map (raw O.Status) feedback in
-            let action_rows =
-              if action_height = 0 then [] else [ raw O.Heading (action_line ~width_of width t) ]
-            in
-            let all_rows =
-              [ raw O.Heading title ] @ panel @ feedback_rows @ gate_rows @ action_rows @ navigation
-            in
-            List.filteri (fun i _ -> i < height) all_rows
-            @ List.init (max 0 (height - List.length all_rows)) (fun _ -> raw O.Plain "")
-        | None -> (
-            match t.phase with
-            | Original ed -> original_amount_screen ~book ~dimensions:(width, height) ~width_of t ed
-            | Quick _ | Form | Enabling | Review _ ->
-                let orig_summary_rows =
-                  if is_plan t then []
-                  else
-                    let summary =
-                      match t.original_amount with
-                      | None -> tr "Original amount: (none)   Ctrl-O add"
-                      | Some (m, q) ->
-                          tr "Original amount: " ^ B.format book m q ^ " " ^ m ^ tr "   Ctrl-O edit"
-                    in
-                    let target =
-                      match t.mode with
-                      | A.Actual (R.Edit e) -> "Target: " ^ O.visible e.B.id ^ "   "
-                      | _ -> ""
-                    in
-                    [ raw O.Chrome (target ^ summary) ]
-                in
-                let orig_summary_h = if is_plan t then 0 else 1 in
-                let feedback = notice_lines ~dimensions:(width, height) ~width_of t in
-                let action_height = if height >= 7 then 1 else 0 in
-                let footer_height = 2 + action_height + orig_summary_h + List.length feedback in
-                let available = max 0 (height - footer_height) in
-                let body_height = max 0 (available - 1) in
-                let pane_height = body_height - 5 in
-                let wide = width >= 72 in
-                if (wide && pane_height >= 7) || ((not wide) && pane_height >= 11) then
-                  let title_row = raw O.Heading title in
-                  (* Movement panel (height 5) *)
-                  let movement_focused = t.focus < 3 in
-                  let m_style = if movement_focused then O.Focused_frame else O.Frame in
-                  let d_text, d_caret =
-                    field_text ~width_of (width - 2) (t.focus = 0) t.cursor
-                      (if date_kept t then "Date (kept)" else "Date")
-                      t.day
-                  in
-                  let d_style = match d_caret with Some c -> O.Input (1 + c) | None -> O.Plain in
-                  let m_text, m_caret =
-                    if is_plan t then
-                      let label_w = min 13 (max 0 ((width - 2) / 2)) in
-                      ( O.pad ~width_of label_w (tr "Description" ^ ":")
-                        ^ " " ^ tr "(not applicable)",
-                        None )
-                    else
-                      field_text ~width_of (width - 2) (t.focus = 1) t.cursor "Description"
-                        t.description
-                  in
-                  let m_f_style =
-                    match m_caret with Some c -> O.Input (1 + c) | None -> O.Plain
-                  in
-                  let q_text, q_caret =
-                    field_text ~width_of (width - 2) (t.focus = 2) t.cursor "Measure" t.measure
-                  in
-                  let q_style = match q_caret with Some c -> O.Input (1 + c) | None -> O.Plain in
-                  let movement_panel =
-                    [
-                      O.panel_border ~inset:0 ~width_of ~width ~style:m_style (tr "Movement");
-                      inner_line ~width_of ~width d_style d_text;
-                      inner_line ~width_of ~width m_f_style m_text;
-                      inner_line ~width_of ~width q_style q_text;
-                      O.panel_bottom ~width_of ~width ~style:m_style ();
-                    ]
-                  in
-                  let make_postings_panel ~p_width ~p_height =
-                    let postings_focused = t.focus >= 3 && t.focus < action_start t in
-                    let p_style = if postings_focused then O.Focused_frame else O.Frame in
-                    let posting_data_cap = max 0 (p_height - 3) in
-                    let posting_cap = max 1 (posting_data_cap / 2) in
-                    let active_posting = if postings_focused then (t.focus - 3) / 2 else 0 in
-                    let row_count = List.length t.rows in
-                    let p_start =
-                      min
-                        (max 0 (row_count - posting_cap))
-                        (max 0 (active_posting - posting_cap + 1))
-                    in
-                    let p_more =
-                      (if p_start > 0 then " ▲" else "")
-                      ^ if p_start + posting_cap < row_count then " ▼" else ""
-                    in
-                    let p_sub =
-                      Printf.sprintf "%d/%d rows%s"
-                        (min row_count (p_start + posting_cap))
-                        row_count p_more
-                    in
-                    let posting_rows =
-                      t.rows
-                      |> List.filteri (fun i _ -> i >= p_start && i < p_start + posting_cap)
-                      |> List.mapi (fun rel_idx row ->
-                          let abs_idx = p_start + rel_idx in
-                          let locus_idx = 3 + (2 * abs_idx) in
-                          let amount_idx = 4 + (2 * abs_idx) in
-                          let l_text, l_caret =
-                            field_text ~width_of (p_width - 2) (t.focus = locus_idx) t.cursor
-                              (Ui_text.format_message "Posting %d" (abs_idx + 1))
-                              row.locus
-                          in
-                          let a_text, a_caret =
-                            field_text ~width_of (p_width - 2) (t.focus = amount_idx) t.cursor
-                              "Amount" row.amount
-                          in
-                          let l_s =
-                            match l_caret with Some c -> O.Input (1 + c) | None -> O.Plain
-                          in
-                          let a_s =
-                            match a_caret with
-                            | Some c -> O.Input (1 + c)
-                            | None -> if row.amount = "" then O.Plain else O.Heading
-                          in
-                          [
-                            inner_line ~width_of ~width:p_width l_s l_text;
-                            inner_line ~width_of ~width:p_width a_s a_text;
-                          ])
-                      |> List.concat
-                    in
-                    let p_context =
-                      O.clip_text ~width_of (p_width - 2)
-                        (Ui_text.format_message "Signed %s · decimal scale per Measure" t.measure)
-                    in
-                    let p_context_line = inner_line ~width_of ~width:p_width O.Chrome p_context in
-                    let p_pad_len = max 0 (p_height - 2 - List.length posting_rows - 1) in
-                    let p_pad =
-                      List.init p_pad_len (fun _ -> inner_line ~width_of ~width:p_width O.Plain "")
-                    in
-                    [
-                      O.panel_border ~inset:0 ~width_of ~width:p_width ~style:p_style
-                        (tr "Postings");
-                    ]
-                    @ posting_rows @ p_pad @ [ p_context_line ]
-                    @ [ O.panel_bottom ~width_of ~width:p_width ~style:p_style ~title:p_sub () ]
-                  in
-                  let make_candidates_panel ~c_width ~c_height =
-                    let cand_focused = is_locus t in
-                    let c_style = if cand_focused then O.Focused_frame else O.Frame in
-                    let cand_data_cap = max 0 (c_height - 4) in
-                    let choices = candidates ~book t in
-                    let count = List.length choices in
-                    let chosen = if count = 0 then 0 else t.candidate mod count in
-                    let c_start =
-                      min (max 0 (count - cand_data_cap)) (max 0 (chosen - cand_data_cap + 1))
-                    in
-                    let c_more =
-                      (if c_start > 0 then " ▲" else "")
-                      ^ if c_start + cand_data_cap < count then " ▼" else ""
-                    in
-                    let c_sub =
-                      if count = 0 then "0 candidates"
-                      else Printf.sprintf "%d/%d%s" (chosen + 1) count c_more
-                    in
-                    let candidate_lines =
-                      if count = 0 then
-                        [ inner_line ~width_of ~width:c_width O.Chrome (tr "No matching Locus") ]
-                      else
-                        choices
-                        |> List.filteri (fun i _ -> i >= c_start && i < c_start + cand_data_cap)
-                        |> List.mapi (fun rel_i id ->
-                            let abs_i = c_start + rel_i in
-                            let is_chosen = cand_focused && abs_i = chosen in
-                            let label = B.label book id in
-                            let display =
-                              (if is_chosen then "> " else "  ")
-                              ^ id
-                              ^ if label = "" then "" else "  " ^ label
-                            in
-                            let s = if is_chosen then O.Plain else O.Chrome in
-                            inner_line ~width_of ~width:c_width s
-                              (O.clip_text ~width_of (c_width - 2) display))
-                    in
-                    let help_text =
-                      if not cand_focused then tr "Focus a Locus field"
-                      else if count = 0 then tr "No matching Locus"
-                      else
-                        match List.nth_opt choices chosen with
-                        | Some id ->
-                            let label = B.label book id in
-                            if label = "" then "↑/↓ choose · Enter accept" else "↳ " ^ label
-                        | None -> "↑/↓ choose · Enter accept"
-                    in
-                    let help_line =
-                      inner_line ~width_of ~width:c_width O.Chrome
-                        (O.clip_text ~width_of (c_width - 2) help_text)
-                    in
-                    let admit_line =
-                      inner_line ~width_of ~width:c_width O.Chrome (tr "Admitted Locus only")
-                    in
-                    let c_pad_len = max 0 (c_height - 2 - List.length candidate_lines - 2) in
-                    let c_pad =
-                      List.init c_pad_len (fun _ -> inner_line ~width_of ~width:c_width O.Plain "")
-                    in
-                    [
-                      O.panel_border ~inset:0 ~width_of ~width:c_width ~style:c_style
-                        (tr "Locus candidates");
-                    ]
-                    @ candidate_lines @ c_pad @ [ help_line; admit_line ]
-                    @ [ O.panel_bottom ~width_of ~width:c_width ~style:c_style ~title:c_sub () ]
-                  in
-                  let lower_panes =
-                    if wide then
-                      let left_width = width * 3 / 5 in
-                      let right_width = width - left_width - 1 in
-                      List.map2
-                        (fun (left_style, left_text) (right_style, right_text) ->
-                          ( O.Columns (left_width, left_style, right_style),
-                            O.pad ~width_of left_width left_text
-                            ^ " "
-                            ^ O.pad ~width_of right_width right_text ))
-                        (make_postings_panel ~p_width:left_width ~p_height:pane_height)
-                        (make_candidates_panel ~c_width:right_width ~c_height:pane_height)
-                    else
-                      make_postings_panel ~p_width:width ~p_height:(pane_height - 6)
-                      @ make_candidates_panel ~c_width:width ~c_height:6
-                  in
-                  let feedback_rows = List.map (raw O.Status) feedback in
-                  let action_rows =
-                    if action_height = 0 then []
-                    else [ raw O.Heading (action_line ~width_of width t) ]
-                  in
-                  let all_rows =
-                    [ title_row ] @ movement_panel @ lower_panes @ feedback_rows @ orig_summary_rows
-                    @ action_rows @ navigation
-                  in
-                  List.filteri (fun i _ -> i < height) all_rows
-                  @ List.init (max 0 (height - List.length all_rows)) (fun _ -> raw O.Plain "")
-                else
-                  (* Compact / degraded layout (width < 72 or low height) *)
-                  let title_row = raw O.Heading title in
-                  let feedback = notice_lines ~dimensions:(width, height) ~width_of t in
-                  let action_height = if height >= 7 then 1 else 0 in
-                  let nav_height = List.length navigation in
-                  let footer_height =
-                    List.length feedback + action_height + orig_summary_h + nav_height
-                  in
-                  let panel_height = max 3 (height - footer_height - 1) in
-                  let capacity = max 0 (panel_height - 2) in
-                  let field style index label value =
-                    let text, caret =
-                      field_text ~width_of (width - 2) (t.focus = index) t.cursor label value
-                    in
-                    let style =
-                      match caret with
-                      | Some cell -> O.Input (1 + cell)
-                      | None -> if value = "" then O.Plain else style
-                    in
-                    inner_line ~width_of ~width style text
-                  in
-                  let field_indices =
-                    (if is_plan t then [ 0; 2 ] else [ 0; 1; 2 ])
-                    @ List.concat
-                        (List.mapi (fun index _ -> [ 3 + (2 * index); 4 + (2 * index) ]) t.rows)
-                  in
-                  let fields =
-                    (if is_plan t then
-                       [ field O.Plain 0 "Date" t.day; field O.Plain 2 "Measure" t.measure ]
-                     else
-                       [
-                         field O.Plain 0 (if date_kept t then "Date (kept)" else "Date") t.day;
-                         field O.Plain 1 "Description" t.description;
-                         field O.Plain 2 "Measure" t.measure;
-                       ])
-                    @ List.concat
-                        (List.mapi
-                           (fun index row ->
-                             [
-                               field O.Plain
-                                 (3 + (2 * index))
-                                 (Ui_text.format_message "Posting %d" (index + 1))
-                                 row.locus;
-                               field O.Heading (4 + (2 * index)) "Amount" row.amount;
-                             ])
-                           t.rows)
-                  in
-                  let field_capacity = if capacity >= 3 then capacity - 1 else capacity in
-                  let rec find_idx i = function
-                    | [] -> min (max 0 (List.length fields - 1)) t.focus
-                    | idx :: rest -> if idx = t.focus then i else find_idx (i + 1) rest
-                  in
-                  let selected = find_idx 0 field_indices in
-                  let last = max 0 (List.length fields - field_capacity) in
-                  let start = max 0 (min last (selected - field_capacity + 1)) in
-                  let shown =
-                    fields
-                    |> List.filteri (fun index _ ->
-                        index >= start && index < start + field_capacity)
-                  in
-                  let choices = candidates ~book t in
-                  let count = List.length choices in
-                  let chosen = if count = 0 then 0 else t.candidate mod count in
-                  let summary_text =
-                    if not (is_locus t) then tr "Locus: focus a Locus field"
-                    else if count = 0 then tr "Locus: no matching candidate"
-                    else
-                      match List.nth_opt choices chosen with
-                      | Some id ->
-                          let label = B.label book id in
-                          "↑/↓ Enter: " ^ id ^ if label = "" then "" else "  " ^ label
-                      | None -> "↑/↓ Enter: choose candidate"
-                  in
-                  let summary_row =
-                    [
-                      inner_line ~width_of ~width O.Chrome
-                        (O.clip_text ~width_of (width - 2) summary_text);
-                    ]
-                  in
-                  let panel_content = if capacity >= 3 then shown @ summary_row else shown in
-                  let pad_len = max 0 (capacity - List.length panel_content) in
-                  let pad_rows =
-                    List.init pad_len (fun _ -> inner_line ~width_of ~width O.Plain "")
-                  in
-                  let more =
-                    (if start > 0 then " ▲" else "")
-                    ^ if start + field_capacity < List.length fields then " ▼" else ""
-                  in
-                  let bottom =
-                    Printf.sprintf "%d/%d fields%s"
-                      (min (List.length fields) (start + field_capacity))
-                      (List.length fields) more
-                  in
-                  let panel =
-                    [
-                      O.panel_border ~inset:0 ~width_of ~width ~style:O.Focused_frame (tr "Fields");
-                    ]
-                    @ panel_content @ pad_rows
-                    @ [ O.panel_bottom ~width_of ~width ~style:O.Focused_frame ~title:bottom () ]
-                  in
-                  let feedback_rows = List.map (raw O.Status) feedback in
-                  let action_rows =
-                    if action_height = 0 then []
-                    else [ raw O.Heading (action_line ~width_of width t) ]
-                  in
-                  let all_rows =
-                    [ title_row ] @ panel @ feedback_rows @ orig_summary_rows @ action_rows
-                    @ navigation
-                  in
-                  List.filteri (fun i _ -> i < height) all_rows
-                  @ List.init (max 0 (height - List.length all_rows)) (fun _ -> raw O.Plain "")))
+  | Enabling -> enabling_screen ~width_of ~width ~height t
+  | (Form | Original _ | Review _) when width < 4 || height < 4 ->
+      fit ~width_of ~width height (raw O.Heading title :: navigation)
+  | Review review -> review_screen ~book ~width_of ~width ~height t review ~title ~navigation
+  | Original ed -> original_amount_screen ~dimensions:(width, height) ~width_of t ed
+  | Form -> form_screen ~book ~width_of ~width ~height t ~title ~navigation

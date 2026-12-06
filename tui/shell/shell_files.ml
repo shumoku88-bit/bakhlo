@@ -7,33 +7,14 @@ open Shell_state
 let config_path ~config_home ~book_path name =
   let dir = Option.value ~default:(Filename.dirname book_path) config_home in
   let nested = Filename.concat (Filename.concat dir "config") name in
-  let present =
-    try
-      let _ = Unix.lstat nested in
-      true
-    with
-    | Unix.Unix_error (Unix.ENOENT, _, _) -> false
-    | Unix.Unix_error _ -> true
-  in
-  if present then nested else Filename.concat dir name
+  if try F.exists nested with Unix.Unix_error _ -> true then nested else Filename.concat dir name
 
 let config_file_path state name =
   config_path ~config_home:state.config_home ~book_path:state.session.F.path name
 
 let read_config ~config_home ~book_path name =
   let path = config_path ~config_home ~book_path name in
-  try
-    let exists =
-      try
-        let _ = Unix.lstat path in
-        true
-      with Unix.Unix_error (Unix.ENOENT, _, _) -> false
-    in
-    if exists then Ok (Some (F.read path)) else Ok None
-  with
-  | F.Refused why | Sys_error why -> Error why
-  | Unix.Unix_error (err, fn, arg) ->
-      Error (Printf.sprintf "%s (%s %s)" (Unix.error_message err) fn arg)
+  F.attempt (fun () -> Ok (if F.exists path then Some (F.read path) else None))
 
 let read_pace_config state name =
   read_config ~config_home:state.config_home ~book_path:state.session.F.path name
@@ -41,18 +22,14 @@ let read_pace_config state name =
 (* Replace a configuration file only if it still holds [expected] (None: absent). *)
 let write_config ~config_home ~book_path name ~expected content =
   let path = config_path ~config_home ~book_path name in
-  try
-    F.with_writer path (fun () ->
-        match read_config ~config_home ~book_path name with
-        | Error why -> Error why
-        | Ok current when current <> expected -> Error "Configuration changed. Reopen the editor."
-        | Ok _ ->
-            F.write_atomic path content;
-            Ok ())
-  with
-  | F.Refused why | Sys_error why -> Error why
-  | Unix.Unix_error (err, fn, arg) ->
-      Error (Printf.sprintf "%s (%s %s)" (Unix.error_message err) fn arg)
+  F.attempt (fun () ->
+      F.with_writer path (fun () ->
+          match read_config ~config_home ~book_path name with
+          | Error why -> Error why
+          | Ok current when current <> expected -> Error "Configuration changed. Reopen the editor."
+          | Ok _ ->
+              F.write_atomic path content;
+              Ok ()))
 
 let write_config_file state name ~expected content =
   write_config ~config_home:state.config_home ~book_path:state.session.F.path name ~expected content

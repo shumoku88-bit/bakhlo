@@ -2,6 +2,9 @@
 open Shell_state
 open Shell_dispatch
 
+(* Ctrl-R reloads the book even over a modal. *)
+let ctrl_r = function `Key (`ASCII ('r' | 'R'), [ `Ctrl ]) -> true | _ -> false
+
 let handle ?(dimensions = (80, 24)) ?(width_of = String.length) state (input : input) =
   if state.paste_blocked then
     match input with
@@ -51,9 +54,7 @@ let handle ?(dimensions = (80, 24)) ?(width_of = String.length) state (input : i
                   (Publication.add_locus ~session:state.session "suspense")
               in
               let enabled =
-                match Bakhlo_household.Book.approved_loci next.session.book with
-                | Some loci -> List.mem "suspense" loci
-                | None -> false
+                List.mem "suspense" (Option.value ~default:[] (B.approved_loci next.session.book))
               in
               Some
                 {
@@ -65,9 +66,8 @@ let handle ?(dimensions = (80, 24)) ?(width_of = String.length) state (input : i
                        else S.unresolved_not_enabled record next.message);
                 })
   else if Option.is_some (Screen_registry.modal state.screens) then
-    match input with
-    | `Key (`ASCII ('r' | 'R'), [ `Ctrl ]) -> Some (reload state)
-    | _ -> modal_screen_input ~dimensions ~width_of state input
+    if ctrl_r input then Some (reload state)
+    else modal_screen_input ~dimensions ~width_of state input
   else
     match state.overlay with
     | Commands menu -> (
@@ -76,22 +76,21 @@ let handle ?(dimensions = (80, 24)) ?(width_of = String.length) state (input : i
         | M.Closed -> Some { state with overlay = No_overlay }
         | M.Chosen action -> Some (open_command state action))
     | Themes { selected; original; return_menu } -> (
-        let count = List.length P.all_themes in
+        (* The theme under the cursor is shown at once; Esc puts the first one back. *)
+        let move delta =
+          let selected = max 0 (min (List.length P.all_themes - 1) (selected + delta)) in
+          Some
+            {
+              state with
+              theme = List.nth P.all_themes selected;
+              overlay = Themes { selected; original; return_menu };
+            }
+        in
         match input with
         | `Key ((`Escape | `ASCII 'q'), []) ->
             Some { state with theme = original; overlay = Commands return_menu }
-        | `Key ((`Arrow `Up | `Arrow `Left | `ASCII 'k'), [])
-        | `Key ((`Arrow `Down | `Arrow `Right | `ASCII 'j'), []) ->
-            let delta =
-              match input with `Key ((`Arrow `Up | `Arrow `Left | `ASCII 'k'), []) -> -1 | _ -> 1
-            in
-            let selected = max 0 (min (count - 1) (selected + delta)) in
-            Some
-              {
-                state with
-                theme = List.nth P.all_themes selected;
-                overlay = Themes { selected; original; return_menu };
-              }
+        | `Key ((`Arrow (`Up | `Left) | `ASCII 'k'), []) -> move (-1)
+        | `Key ((`Arrow (`Down | `Right) | `ASCII 'j'), []) -> move 1
         | `Key (`Enter, []) ->
             let notice =
               match P.save_theme ?config_home:state.config_home state.theme with
@@ -100,17 +99,10 @@ let handle ?(dimensions = (80, 24)) ?(width_of = String.length) state (input : i
             in
             Some { state with overlay = No_overlay; ui_notice = Some notice }
         | _ -> Some state)
+    | Modal_form _ when ctrl_r input -> Some (reload state)
     | Modal_form form -> (
-        let result =
-          match input with
-          | `Key (`ASCII ('r' | 'R'), [ `Ctrl ]) -> Form.Updated form
-          | _ -> Form.handle_input form input
-        in
-        match result with
+        match Form.handle_input form input with
         | Form.Cancel -> Some { state with overlay = No_overlay }
-        | Form.Updated _
-          when input = `Key (`ASCII 'r', [ `Ctrl ]) || input = `Key (`ASCII 'R', [ `Ctrl ]) ->
-            Some (reload state)
         | Form.Updated updated -> Some { state with overlay = Modal_form updated }
         | Form.Submit submitted -> (
             match Form.id submitted with

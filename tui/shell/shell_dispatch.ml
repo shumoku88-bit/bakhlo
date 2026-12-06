@@ -15,16 +15,14 @@ let feedback_lines ~dimensions:(width, height) ~width_of state =
     (if state.message = "" then [] else wrap state.message)
     @ match state.ui_notice with None -> [] | Some notice -> wrap notice
   in
+  (* At least one row, blank when there is nothing to say, so the body does not jump. *)
   let capacity = max 0 (height - 6) in
   if capacity = 0 then []
+  else if rows = [] then [ (Chrome, "") ]
+  else if List.length rows <= capacity then rows
   else
-    let rows =
-      if List.length rows <= capacity then rows
-      else
-        List.filteri (fun i _ -> i < capacity - 1) rows
-        @ [ line ~width_of width Status (tr "More feedback; enlarge the terminal.") ]
-    in
-    List.init (max 0 (min 1 capacity - List.length rows)) (fun _ -> (Chrome, "")) @ rows
+    List.take (capacity - 1) rows
+    @ [ line ~width_of width Status (tr "More feedback; enlarge the terminal.") ]
 
 let body_dimensions ~dimensions:((width, height) as dimensions) ~width_of state =
   (width, max 0 (height - List.length (feedback_lines ~dimensions ~width_of state) - 2))
@@ -73,32 +71,28 @@ let screen_env ~config_files state : Screen.env =
         | None -> Error ("Configuration " ^ name ^ " was not declared by this screen."));
   }
 
-(* After a successful reload, an open editor may refuse its captured generation. *)
+let reloaded (o : _ Screen_registry.owner) state =
+  let value, request =
+    o.reloaded (screen_env ~config_files:o.config_files state) (o.get state.screens)
+  in
+  ({ state with screens = o.set state.screens value }, request)
+
+(* The route owner re-anchors on the reloaded book (e.g. resets a detail offset).
+   After a successful reload, an open editor may refuse its captured generation. *)
 let reload state =
   let state = Shell_state.reload state in
-  (* The route owner re-anchors on the reloaded book (e.g. resets a detail offset). *)
   let state =
     match Screen_registry.for_route state.workspace.route with
-    | Some (Screen_registry.Owner o) when not (o.modal (o.get state.screens)) ->
-        let value, _ =
-          o.reloaded (screen_env ~config_files:o.config_files state) (o.get state.screens)
-        in
-        { state with screens = o.set state.screens value }
-    | _ -> state
+    | Owner o when not (o.modal (o.get state.screens)) -> fst (reloaded o state)
+    | Owner _ -> state
   in
-  if state.blocked then state
-  else
-    match Screen_registry.modal state.screens with
-    | None -> state
-    | Some (Screen_registry.Owner o) -> (
-        let value, request =
-          o.reloaded (screen_env ~config_files:o.config_files state) (o.get state.screens)
-        in
-        let state = { state with screens = o.set state.screens value } in
-        match request with
-        | Screen.Stop_writes why ->
-            { state with blocked = true; message = Option.value ~default:state.message why }
-        | _ -> state)
+  match Screen_registry.modal state.screens with
+  | Some (Screen_registry.Owner o) when not state.blocked -> (
+      match reloaded o state with
+      | state, Screen.Stop_writes why ->
+          { state with blocked = true; message = Option.value ~default:state.message why }
+      | state, _ -> state)
+  | _ -> state
 
 (* Home [o] and Commands: an empty observation draft over any route. *)
 let open_observe state =
@@ -113,9 +107,7 @@ let open_observe state =
   }
 
 let route_layout state =
-  match Screen_registry.for_route state.workspace.route with
-  | Some (Screen_registry.Owner owner) -> owner.layout
-  | None -> Screen.Standard
+  match Screen_registry.for_route state.workspace.route with Owner owner -> owner.layout
 
 let canvas_dimensions layout (width, height) =
   match layout with
@@ -133,31 +125,28 @@ let screen_geometry ?layout ~dimensions ~width_of state : Screen.geometry =
 
 (* [saved] hands a configuration save result back to the requesting owner. *)
 let rec apply_request ?(saved = fun state _ -> (state, Screen.Stay))
-    ?(published = fun state _ -> (state, Screen.Stay)) state = function
+    ?(published = fun state _ -> (state, Screen.Stay)) state request =
+  let again (state, request) = apply_request ~saved ~published state request in
+  let after_save (state, result) = again (saved state result) in
+  match request with
   | Screen.Stay | Screen.Ignored -> state
   | Screen.Message message -> { state with message }
   | Screen.Home -> open_route state W.Home
   | Screen.Commands -> { state with overlay = Commands M.initial }
   | Screen.Reload -> reload state
   | Screen.Cycle_measure direction ->
+      (* Round the book's Measures; from an unknown one, Next goes to the first and
+         Prev to the last. *)
       let current = state.workspace.measure in
+      let measures = List.map fst (B.measures state.session.book) in
+      let n = List.length measures in
       let measure =
-        match List.map fst (B.measures state.session.book) with
-        | [] -> current
-        | measures -> (
-            let rec next = function
-              | [] | [ _ ] -> List.hd measures
-              | x :: y :: _ when x = current -> y
-              | _ :: rest -> next rest
-            in
-            let rec prev acc = function
-              | [] -> List.hd (List.rev measures)
-              | [ x ] when x = current -> ( match acc with None -> x | Some p -> p)
-              | x :: _ when x = current -> (
-                  match acc with None -> List.hd (List.rev measures) | Some p -> p)
-              | x :: rest -> prev (Some x) rest
-            in
-            match direction with `Next -> next measures | `Prev -> prev None measures)
+        match (direction, List.find_index (String.equal current) measures) with
+        | _ when n = 0 -> current
+        | `Next, Some i -> List.nth measures ((i + 1) mod n)
+        | `Next, None -> List.nth measures 0
+        | `Prev, Some i -> List.nth measures ((i + n - 1) mod n)
+        | `Prev, None -> List.nth measures (n - 1)
       in
       { state with workspace = { state.workspace with measure } }
   | Screen.Observe { locus; measure; amount } ->
@@ -174,8 +163,7 @@ let rec apply_request ?(saved = fun state _ -> (state, Screen.Stay))
       }
   | Screen.Publish (Screen.Observe_quantities { rows; base }) ->
       let state, outcome = publish_observation state ~rows ~base in
-      let state, request = published state outcome in
-      apply_request ~saved ~published state request
+      again (published state outcome)
   | Screen.Open_route route -> open_route state route
   | Screen.Back -> back state
   | Screen.Quit -> state (* handled by route_screen_input before applying *)
@@ -232,32 +220,19 @@ let rec apply_request ?(saved = fun state _ -> (state, Screen.Stay))
               (apply_outcome ?published_message state ~draft:state result)
               (publish_outcome result)
       in
-      let state = apply_request ~saved ~published state request in
+      let state = again (state, request) in
       match (publication, result) with
       | Screen.Create_plan { plan; offer_pace = true; _ }, Publication.Published _ ->
           offer_created_pace state plan.id
       | _ -> state)
-  | Screen.Save_attention { expected; next } ->
-      let state, result = save_attention state ~expected next in
-      let state, request = saved state result in
-      apply_request ~saved ~published state request
-  | Screen.Save_settlements { expected; next } ->
-      let result =
-        Result.map (fun () -> next) (Settlement_file.save_file state.settlement_path ~expected next)
-      in
-      let state =
-        match result with Ok s -> { state with settlements = Ok s } | Error _ -> state
-      in
-      let state, request = saved state (Result.map ignore result) in
-      apply_request ~saved ~published state request
-  | Screen.Save_roles { expected; next } ->
-      let state, result = save_roles state ~expected next in
-      let state, request = saved state result in
-      apply_request ~saved ~published state request
+  | Screen.Save_attention { expected; next } -> after_save (save_attention state ~expected next)
+  | Screen.Save_settlements { expected; next } -> (
+      match Settlement_file.save_file state.settlement_path ~expected next with
+      | Ok () -> after_save ({ state with settlements = Ok next }, Ok ())
+      | Error why -> after_save (state, Error why))
+  | Screen.Save_roles { expected; next } -> after_save (save_roles state ~expected next)
   | Screen.Save_config { file; expected; content; admission } ->
-      let result = save_config state ~file ~expected ~content ~admission in
-      let state, request = saved state result in
-      apply_request ~saved ~published state request
+      after_save (state, save_config state ~file ~expected ~content ~admission)
 
 (* LOAM finishCreated: an ordinary creation offers the published plan's expected
    pace once, re-read from the reloaded book. The chooser is the Scheduled
@@ -288,27 +263,21 @@ let balances_env state = screen_env ~config_files:Balances.config_files state
 let owner_layout (o : _ Screen_registry.owner) state =
   if o.owns state.workspace.route then o.layout else route_layout state
 
+(* A save or publication result goes back to the owner that asked for it. *)
 let apply_owner ~dimensions ~width_of (o : _ Screen_registry.owner) state (value, request) =
   let layout = owner_layout o state in
+  let answer reply state result =
+    let value, request =
+      reply
+        (screen_env ~config_files:o.config_files state)
+        (screen_geometry ~layout ~dimensions ~width_of state)
+        result (o.get state.screens)
+    in
+    ({ state with screens = o.set state.screens value }, request)
+  in
   apply_request
     { state with screens = o.set state.screens value }
-    request
-    ~saved:(fun state result ->
-      let value, request =
-        o.saved
-          (screen_env ~config_files:o.config_files state)
-          (screen_geometry ~layout ~dimensions ~width_of state)
-          result (o.get state.screens)
-      in
-      ({ state with screens = o.set state.screens value }, request))
-    ~published:(fun state outcome ->
-      let value, request =
-        o.published
-          (screen_env ~config_files:o.config_files state)
-          (screen_geometry ~layout ~dimensions ~width_of state)
-          outcome (o.get state.screens)
-      in
-      ({ state with screens = o.set state.screens value }, request))
+    request ~saved:(answer o.saved) ~published:(answer o.published)
 
 let owner_input ~dimensions ~width_of (Screen_registry.Owner o) state input =
   let layout = owner_layout o state in
@@ -337,13 +306,10 @@ let modal_screen_input ~dimensions ~width_of state input =
       | Some `Quit | None -> Some state)
 
 let route_screen_input ~dimensions ~width_of state input =
-  Option.bind (Screen_registry.for_route state.workspace.route) (fun owner ->
-      owner_input ~dimensions ~width_of owner state input)
+  owner_input ~dimensions ~width_of (Screen_registry.for_route state.workspace.route) state input
 
 let route_screen_view ~dimensions ~width_of state =
-  Option.map
-    (fun owner -> owner_view ~dimensions ~width_of owner state)
-    (Screen_registry.for_route state.workspace.route)
+  owner_view ~dimensions ~width_of (Screen_registry.for_route state.workspace.route) state
 
 let modal_screen_view ~dimensions ~width_of state =
   Option.map
@@ -360,11 +326,6 @@ let open_command state = function
   | M.Attention -> open_route state W.Attention
   | M.Manage_loci | M.Friendly_locus_names -> open_route state W.Loci
   | M.Exchange ->
-      let default_date =
-        match state.workspace.route with
-        | W.Selected_day day -> day
-        | _ -> state.workspace.focus_day
-      in
       {
         state with
         overlay = No_overlay;
@@ -373,7 +334,7 @@ let open_command state = function
           {
             state.screens with
             exchange =
-              Exchange_screen.open_editor ~book:state.session.book ~default_date
+              Exchange_screen.open_editor ~book:state.session.book ~default_date:(new_day state)
                 state.screens.exchange;
           };
       }
@@ -403,12 +364,6 @@ let open_command state = function
       let balances, request = Balances.open_config (balances_env state) state.screens.balances in
       apply_request { state with screens = { state.screens with balances } } request
   | M.Theme ->
-      let rec index i = function
-        | [] -> 0
-        | theme :: rest -> if theme = state.theme then i else index (i + 1) rest
-      in
+      let selected = Option.value ~default:0 (List.find_index (( = ) state.theme) P.all_themes) in
       let return_menu = match state.overlay with Commands menu -> menu | _ -> M.initial in
-      {
-        state with
-        overlay = Themes { selected = index 0 P.all_themes; original = state.theme; return_menu };
-      }
+      { state with overlay = Themes { selected; original = state.theme; return_menu } }

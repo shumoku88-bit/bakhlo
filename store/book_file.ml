@@ -84,6 +84,17 @@ let read_stamped path =
 
 let read path = fst (read_stamped path)
 
+(* Whether something has this name; any error but "no such file" goes to the caller. *)
+let exists path =
+  match Unix.lstat path with _ -> true | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+
+(* A file error as a refusal: "Permission denied (open config/daily-pace.tsv)". *)
+let attempt f =
+  try f () with
+  | Refused why | Sys_error why -> Error why
+  | Unix.Unix_error (err, fn, arg) ->
+      Error (Printf.sprintf "%s (%s %s)" (Unix.error_message err) fn arg)
+
 (* The lock has its own stable name because publishing replaces the book's
    inode. It serializes cooperative writers, but does not prove that a session
    is current: [publish] must check that separately while holding the lock.

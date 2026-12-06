@@ -28,8 +28,8 @@
 変わるときは先に聞く。コミットの件名は`Finish <path>`、済んだら行を消す。
 済んだもの：`household/amount.ml`（`53255fd`）と`Finish`の件名のコミット。内側（household）から外側（tui）へ、小さいものから。
 
-- `tui/`：画面（`screens`）は済んだ。残りは層ごとに、`shell`（6,121行）→`app`（942）、`scenarios`（10,534）。
-  着いたら1層ずつここへ並べる。
+- `tui/`：画面（`screens`）と`shell`は済んだ。`shell`は`record_session.ml`の`handle`（約250行の
+  1関数）だけ次に残る。そのあと`app`（942行）、`scenarios`（10,534）。
 
 ## きっかけを待つ
 
