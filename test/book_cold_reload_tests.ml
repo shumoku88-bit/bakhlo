@@ -11,9 +11,6 @@ module R = Stdlib.Random.State
 
 let get = function Ok x -> x | Error why -> failwith why
 
-(* Test books are written in book.txt, the household format. *)
-let text_of = B.print
-
 let fixture =
   "BOOK\t1\n\
    MEASURE\tjpy\t0\n\
@@ -59,9 +56,6 @@ let pick st a = a.(R.int st (Array.length a))
 let roles : Bakhlo_book_txt.Book_txt.role array = [| Asset; Liability; Equity; Income; Expense |]
 let attention_ids = [| "attention-1"; "attention-2"; "bad id"; "" |]
 let chance st n = R.int st 100 < n
-let ident of_string s = Result.ok_or_failwith (Result.map_error (of_string s) ~f:(fun _ -> s))
-let locus s = s
-let measure s = s
 let coordinate locus measure : B.coordinate = { locus; measure }
 let posting ?key l m n = { B.key; locus = l; measure = m; amount = Z.of_int n }
 let day st = if chance st 3 then "2026-02-30" else Printf.sprintf "2026-10-%02d" (1 + R.int st 28)

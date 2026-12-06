@@ -26,33 +26,35 @@ let range name =
 let answer_line use (q : Samples.question) =
   let config = Option.map (Samples.read "periods") (Samples.context use "PRESETS") in
   let line = Samples.row q.header in
-  let pair = function Ok (a, b) -> a ^ "\t" ^ b | Error why -> "REFUSED\t" ^ P.code why in
+  let pair = function
+    | Ok (a, b) -> Samples.row [ a; b ]
+    | Error why -> Samples.row [ "REFUSED"; P.code why ]
+  in
   match q.header with
   | "CYCLE" :: day :: _ ->
-      String.concat "\t"
+      Samples.row
         [
           "CYCLE";
           day;
           (match Result.bind (P.read config) (P.cycle ~day) with
           | Ok c ->
               let start, stop = List.nth c.windows c.index in
-              String.concat "\t" [ c.name; start; stop ]
-          | Error why -> "REFUSED\t" ^ P.code why);
+              Samples.row [ c.name; start; stop ]
+          | Error why -> Samples.row [ "REFUSED"; P.code why ]);
         ]
   | "WINDOW" :: day :: s :: offset :: _ ->
       let offset = match int_of_string_opt offset with Some n -> n | None -> bad "offset" in
-      String.concat "\t"
+      Samples.row
         [ "WINDOW"; day; s; string_of_int offset; pair (P.window ~config ~day (span s) ~offset) ]
   | "RANGE" :: today :: r :: _ ->
-      String.concat "\t" [ "RANGE"; today; r; pair (P.range ~config ~today (range r)) ]
+      Samples.row [ "RANGE"; today; r; pair (P.range ~config ~today (range r)) ]
   | "ELAPSED" :: today :: start :: stop :: _ ->
       let elapsed, total = P.elapsed ~today (start, stop) in
-      String.concat "\t"
-        [ "ELAPSED"; today; start; stop; string_of_int elapsed; string_of_int total ]
+      Samples.row [ "ELAPSED"; today; start; stop; string_of_int elapsed; string_of_int total ]
   | "SAME-AGE" :: start :: stop :: days :: _ ->
       let days = match int_of_string_opt days with Some n -> n | None -> bad "days" in
       let first, last = P.same_age (start, stop) days in
-      String.concat "\t" [ "SAME-AGE"; start; stop; string_of_int days; first; last ]
+      Samples.row [ "SAME-AGE"; start; stop; string_of_int days; first; last ]
   | _ -> bad ("question " ^ line)
 
 let answer use (q : Samples.question) =

@@ -6,8 +6,6 @@ module F = Book_file
 module B = Bakhlo_household.Book
 module O = Book_cold_reload_tests
 
-let get = function Ok x -> x | Error why -> failwith why
-
 let fresh_path () =
   let dir = Stdlib.Filename.temp_dir "bakhlo-store-" "" in
   Stdlib.Filename.concat dir "book.txt"
@@ -30,7 +28,7 @@ let entry n : B.entry =
   }
 
 let put n = B.Put_entry { replace = false; entry = entry n; plan = None }
-let book_text (s : F.t) = O.text_of s.book
+let book_text (s : F.t) = B.print s.book
 let written = function F.Written s -> s | _ -> failwith "expected Written"
 
 let describe = function

@@ -11,6 +11,19 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish test/ and cli/test/ (2026-12-06)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0). Only `test/` changed; every
+  expect block checks what it checked before, now with each printed number named.
+- 60 single-point mutants of household, book_txt, store and cli (comparisons, `Z.add`/`Z.sub`,
+  `true`/`false`, `&&`/`||`, `+ 1`/`+ 2`, ...; 10 did not build) were run against the old and the
+  new tests: the same 23 caught by `test/` (one by hanging), the same 20 by `cli/test/`, the
+  same 16 by neither.
+- The 10,000 books the round-trip generator makes with its fixed seed are the same bytes after
+  the rewrite (one MD5 over all of them, old against new).
+- `dune test --force test`, three runs each: old 5.36, 4.65, 4.60 s; new 4.70, 4.72, 4.69 s.
+- CI for `d9903ba` passed.
+
 ## Finish cli/line_commands.ml (2026-12-06)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0); `views.expected` unchanged.

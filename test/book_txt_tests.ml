@@ -61,124 +61,89 @@ module Generated = struct
 
   let quickcheck_generator =
     let open Base_quickcheck.Generator in
+    let ( let* ) g f = bind g ~f and ( let+ ) g f = map g ~f in
     let pieces = [ "a"; "パン"; "\\"; "\t"; "\n"; "\r"; " "; "-"; "\\t"; "x\\n" ] in
     let memo =
-      bind (int_inclusive 1 4) ~f:(fun length ->
-          map (list_with_length (of_list pieces) ~length) ~f:(String.concat ""))
+      let* length = int_inclusive 1 4 in
+      let+ memo = list_with_length (of_list pieces) ~length in
+      String.concat "" memo
     in
     let spends = [ "food"; "fee"; "phone" ] in
     let tx i =
-      bind (int_inclusive 1 3) ~f:(fun count ->
-          bind
-            (list_with_length (both (of_list spends) (int_inclusive 1 9999)) ~length:count)
-            ~f:(fun lines ->
-              bind (option memo) ~f:(fun memo ->
-                  bind (int_inclusive 0 2) ~f:(fun m ->
-                      map
-                        (option (int_inclusive 1 500))
-                        ~f:(fun original ->
-                          let effects =
-                            List.mapi
-                              (fun j (locus, q) : B.posting ->
-                                {
-                                  locus;
-                                  measure = "jpy";
-                                  amount = Z.of_int q;
-                                  key =
-                                    (if q mod 7 = 0 then Some (Printf.sprintf "k%d" j) else None);
-                                })
-                              lines
-                          in
-                          let total = List.fold_left (fun s (_, q) -> s + q) 0 lines in
-                          ({
-                             id = Printf.sprintf "tx-%03d" i;
-                             day = Printf.sprintf "2027-%02d-%02d" (1 + (i mod 12)) (1 + (i mod 28));
-                             memo;
-                             effects =
-                               effects
-                               @ [
-                                   {
-                                     locus = "wallet";
-                                     measure = "jpy";
-                                     amount = Z.of_int (-total);
-                                     key = Some "paid-from";
-                                   };
-                                 ];
-                             reversal_of = None;
-                             original = Option.map (fun q -> ("usd", Z.of_int q)) original;
-                             merchant =
-                               (match m with
-                               | 0 -> None
-                               | 1 -> Some (B.Merchant "shop-1")
-                               | _ -> Some B.Nonmerchant);
-                             exchange = None;
-                           }
-                            : B.tx))))))
+      let* count = int_inclusive 1 3 in
+      let* lines = list_with_length (both (of_list spends) (int_inclusive 1 9999)) ~length:count in
+      let* memo = option memo in
+      let* m = int_inclusive 0 2 in
+      let+ original = option (int_inclusive 1 500) in
+      let effects =
+        List.mapi
+          (fun j (locus, q) : B.posting ->
+            {
+              locus;
+              measure = "jpy";
+              amount = Z.of_int q;
+              key = (if q mod 7 = 0 then Some (Printf.sprintf "k%d" j) else None);
+            })
+          lines
+      in
+      let total = List.fold_left (fun s (_, q) -> s + q) 0 lines in
+      let paid : B.posting =
+        { locus = "wallet"; measure = "jpy"; amount = Z.of_int (-total); key = Some "paid-from" }
+      in
+      ({
+         id = Printf.sprintf "tx-%03d" i;
+         day = Printf.sprintf "2027-%02d-%02d" (1 + (i mod 12)) (1 + (i mod 28));
+         memo;
+         effects = effects @ [ paid ];
+         reversal_of = None;
+         original = Option.map (fun q -> ("usd", Z.of_int q)) original;
+         merchant =
+           (match m with 0 -> None | 1 -> Some (B.Merchant "shop-1") | _ -> Some B.Nonmerchant);
+         exchange = None;
+       }
+        : B.tx)
     in
-    bind (int_inclusive 0 12) ~f:(fun count ->
-        bind
-          (all (List.init count tx))
-          ~f:(fun txs ->
-            bind
-              (int_inclusive (-1) (count - 1))
-              ~f:(fun pointer ->
-                bind (list_with_length bool ~length:count) ~f:(fun picks ->
-                    map (int_inclusive (-5000) 5000) ~f:(fun counted ->
-                        let ids = List.map (fun (tx : B.tx) -> tx.id) txs in
-                        let also =
-                          List.filteri (fun i _ -> i > pointer + 1 && List.nth picks i) ids
-                        in
-                        let plans : B.plan list =
-                          List.filteri (fun i _ -> i mod 3 = 0) ids
-                          |> List.mapi (fun j id : B.plan ->
-                              {
-                                id = Printf.sprintf "plan-%d" j;
-                                day = "2027-06-01";
-                                measure = "jpy";
-                                changes = [ ("wallet", Z.of_int (-100)); ("phone", Z.of_int 100) ];
-                                ending =
-                                  (if j mod 2 = 0 then Some (B.Paid_by id)
-                                   else Some (B.Cancelled "2027-05-01"));
-                              })
-                        in
-                        let locus id label : B.locus = { id; label; help = ""; hidden = false } in
-                        {
-                          B.measures = [ ("jpy", 0); ("usd", 2) ];
-                          loci =
-                            [
-                              locus "wallet" "財布";
-                              locus "food" "食費";
-                              locus "fee" "手数料";
-                              locus "phone" "電話";
-                            ];
-                          roles = [ ("wallet", B.Asset); ("food", B.Expense) ];
-                          txs;
-                          plans;
-                          zero_origins = [ ("food", "jpy") ];
-                          openings = [];
-                          history_from =
-                            (if txs = [] then [] else [ (("wallet", "jpy"), "2027-01-01") ]);
-                          anchors =
-                            (if txs = [] then []
-                             else
-                               [
-                                 {
-                                   last =
-                                     (if pointer < 0 then None else Some (List.nth ids pointer));
-                                   also;
-                                   asserts = [ (("wallet", "jpy"), Z.of_int counted) ];
-                                 };
-                               ]);
-                          items =
-                            [
-                              {
-                                id = "attention-1";
-                                due = B.Due_on "2027-02-28";
-                                context = "check\tthis";
-                              };
-                            ];
-                          closes = [];
-                        })))))
+    let* count = int_inclusive 0 12 in
+    let* txs = all (List.init count tx) in
+    let* pointer = int_inclusive (-1) (count - 1) in
+    let* picks = list_with_length bool ~length:count in
+    let+ counted = int_inclusive (-5000) 5000 in
+    let ids = List.map (fun (tx : B.tx) -> tx.id) txs in
+    let also = List.filteri (fun i _ -> i > pointer + 1 && List.nth picks i) ids in
+    let plans : B.plan list =
+      List.filteri (fun i _ -> i mod 3 = 0) ids
+      |> List.mapi (fun j id : B.plan ->
+          {
+            id = Printf.sprintf "plan-%d" j;
+            day = "2027-06-01";
+            measure = "jpy";
+            changes = [ ("wallet", Z.of_int (-100)); ("phone", Z.of_int 100) ];
+            ending = (if j mod 2 = 0 then Some (B.Paid_by id) else Some (B.Cancelled "2027-05-01"));
+          })
+    in
+    let locus id label : B.locus = { id; label; help = ""; hidden = false } in
+    {
+      B.measures = [ ("jpy", 0); ("usd", 2) ];
+      loci = [ locus "wallet" "財布"; locus "food" "食費"; locus "fee" "手数料"; locus "phone" "電話" ];
+      roles = [ ("wallet", B.Asset); ("food", B.Expense) ];
+      txs;
+      plans;
+      zero_origins = [ ("food", "jpy") ];
+      openings = [];
+      history_from = (if txs = [] then [] else [ (("wallet", "jpy"), "2027-01-01") ]);
+      anchors =
+        (if txs = [] then []
+         else
+           [
+             {
+               last = (if pointer < 0 then None else Some (List.nth ids pointer));
+               also;
+               asserts = [ (("wallet", "jpy"), Z.of_int counted) ];
+             };
+           ]);
+      items = [ { id = "attention-1"; due = B.Due_on "2027-02-28"; context = "check\tthis" } ];
+      closes = [];
+    }
 end
 
 let%expect_test "generated books print, read back equal and reprint to the same bytes" =
@@ -420,12 +385,12 @@ let%expect_test "a change is admitted exactly when the whole file would admit it
       let rec batches = function
         | [] -> ()
         | s :: rest ->
-            let changes, rest =
+            let batch, rest =
               if s mod 3 = 0 then match rest with t :: rest -> ([ s; t ], rest) | [] -> ([ s ], [])
               else ([ s ], rest)
             in
             let before = B.value !book in
-            let changes = List.map (change_of before) changes in
+            let changes = List.map (change_of before) batch in
             let expected =
               match raw_apply before changes with
               | None -> None
@@ -455,9 +420,7 @@ let%expect_test "a change is admitted exactly when the whole file would admit it
                 in
                 failwith
                   (Printf.sprintf "admitted seeds %s, which the whole file refuses with %s"
-                     (String.concat " "
-                        (List.map string_of_int
-                           (List.filteri (fun i _ -> i < List.length changes) (s :: rest))))
+                     (String.concat " " (List.map string_of_int batch))
                      why)
             | Error why, Some _ ->
                 failwith ("refused (" ^ why ^ ") what the whole file admits:\n" ^ B.to_string before));

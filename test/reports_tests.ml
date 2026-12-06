@@ -12,7 +12,7 @@ let expense_total book ~start ~stop =
   let s = Bakhlo_household.Income_expense.spending book entries in
   List.filter_map
     (fun (measure, n) ->
-      if Z.equal n Z.zero then None else Some ("TOTAL\t" ^ measure ^ "\t" ^ money n))
+      if Z.equal n Z.zero then None else Some (Samples.row [ "TOTAL"; measure; money n ]))
     s.totals
   @ if s.partial then [ "PARTIAL" ] else []
 
@@ -21,7 +21,7 @@ let expense_total book ~start ~stop =
 let income_expense book ~start ~stop =
   let module IE = Bakhlo_household.Income_expense in
   let r = IE.compute book ~start ~stop in
-  let items kind = List.map (fun (l : IE.line) -> kind ^ "\t" ^ l.locus ^ "\t" ^ money l.amount) in
+  let items kind = List.map (fun (l : IE.line) -> Samples.row [ kind; l.locus; money l.amount ]) in
   List.concat_map
     (fun (s : IE.summary) ->
       (("MEASURE\t" ^ s.measure) :: items "INCOME" s.income)
@@ -36,7 +36,7 @@ let income_expense book ~start ~stop =
     r.summaries
   @ List.map
       (fun (u : IE.unresolved) ->
-        String.concat "\t" [ "UNRESOLVED"; u.day; u.locus; u.measure; money u.amount ])
+        Samples.row [ "UNRESOLVED"; u.day; u.locus; u.measure; money u.amount ])
       r.unresolved
 
 let known = function Some n -> money n | None -> "?"
@@ -48,7 +48,7 @@ let transactions_flow book ~start ~stop =
   let module TF = Bakhlo_household.Transactions_flow in
   List.concat_map
     (fun (row : TF.row) ->
-      String.concat "\t"
+      Samples.row
         [
           "ROW";
           row.locus;
@@ -60,7 +60,7 @@ let transactions_flow book ~start ~stop =
           string_of_int (List.length row.moves);
         ]
       :: List.map
-           (fun (m : TF.move) -> String.concat "\t" [ "FROM"; m.day; m.id; money m.amount ])
+           (fun (m : TF.move) -> Samples.row [ "FROM"; m.day; m.id; money m.amount ])
            row.moves)
     (TF.compute book ~start ~stop)
 
@@ -87,7 +87,7 @@ let stock_flow book ~measure ~start ~stop ~track ~liabilities =
       in
       List.map
         (fun (c : S.coordinate_activity) ->
-          String.concat "\t"
+          Samples.row
             [
               "COORD";
               c.locus;
@@ -110,8 +110,10 @@ let stock_flow book ~measure ~start ~stop ~track ~liabilities =
           "NET\t" ^ known r.net_change;
           "CURRENT\t" ^ money r.current_tracked;
         ]
-      @ List.map (fun (l, why) -> "UNSUPPORTED\t" ^ l ^ "\t" ^ S.missing_code why) r.unsupported
-      @ List.map (fun (id, day) -> "EXCLUDED-OPENING\t" ^ id ^ "\t" ^ day) r.excluded_openings
+      @ List.map
+          (fun (l, why) -> Samples.row [ "UNSUPPORTED"; l; S.missing_code why ])
+          r.unsupported
+      @ List.map (fun (id, day) -> Samples.row [ "EXCLUDED-OPENING"; id; day ]) r.excluded_openings
 
 (* 5. Trend / Locus: the chosen Loci's recorded flow by Cycle, Month or Day. *)
 let trend book ~presets ~observed_at ~grain ~scope ~coordinates =
@@ -142,13 +144,13 @@ let trend book ~presets ~observed_at ~grain ~scope ~coordinates =
   with
   | Error why -> refused (T.code why)
   | Ok s ->
-      String.concat "\t" [ "SCOPE"; s.scope_start; s.scope_end_exclusive; scope_name s.scope ]
+      Samples.row [ "SCOPE"; s.scope_start; s.scope_end_exclusive; scope_name s.scope ]
       :: List.concat_map
            (fun (series : T.series) ->
              ("SERIES\t" ^ series.coordinate.locus)
              :: List.map
                   (fun (p : T.point) ->
-                    String.concat "\t"
+                    Samples.row
                       [
                         "POINT";
                         p.start_day;
@@ -175,7 +177,7 @@ let liquidity book ~today ~through ~pool =
       ("CURRENT\t" ^ money s.current_selected)
       :: List.map
            (fun (p : L.point) ->
-             String.concat "\t" [ "POINT"; p.date; money p.scheduled_change; money p.balance ])
+             Samples.row [ "POINT"; p.date; money p.scheduled_change; money p.balance ])
            s.points
       @ [ "FINAL\t" ^ money (L.final_at_horizon s); "LOW\t" ^ money (L.low_water s) ]
 
@@ -186,11 +188,11 @@ let multicurrency book ~start ~stop =
   | Error why -> refused (M.code why)
   | Ok s ->
       let totals kind =
-        List.map (fun (t : M.total) -> String.concat "\t" [ kind; t.measure; money t.quanta ])
+        List.map (fun (t : M.total) -> Samples.row [ kind; t.measure; money t.quanta ])
       in
       let posting (p : B.posting) = [ p.locus; p.measure; money p.amount ] in
       let unresolved kind (u : M.unresolved_effect) =
-        String.concat "\t" ([ kind; u.event; u.date ] @ posting u.posting)
+        Samples.row ([ kind; u.event; u.date ] @ posting u.posting)
       in
       let witness kind (w : M.original_witness) =
         let reason =
@@ -199,17 +201,16 @@ let multicurrency book ~start ~stop =
           | M.Exchange_event -> "exchange"
           | M.No_positive_expense -> "no-positive-expense"
         in
-        String.concat "\t" [ kind; w.event; w.date; w.measure; money w.quanta; reason ]
+        Samples.row [ kind; w.event; w.date; w.measure; money w.quanta; reason ]
       in
       totals "ORDINARY" s.ordinary_expense
       @ totals "ORIGINAL" s.original_expense
       @ totals "EXCHANGE-EXPENSE" s.exchange_expense
       @ List.concat_map
           (fun (x : M.exchange_occurrence) ->
-            String.concat "\t"
-              ([ "EXCHANGE"; x.event; x.date ] @ posting x.source @ posting x.destination)
+            Samples.row ([ "EXCHANGE"; x.event; x.date ] @ posting x.source @ posting x.destination)
             :: List.map
-                 (fun p -> String.concat "\t" ([ "EXCHANGE-EXTRA"; x.event ] @ posting p))
+                 (fun p -> Samples.row ([ "EXCHANGE-EXTRA"; x.event ] @ posting p))
                  x.extra_effects)
           s.exchanges
       @ List.map (unresolved "UNRESOLVED-ORDINARY") s.unresolved_ordinary
@@ -244,7 +245,7 @@ let answer ~presets book header body =
   | [ "TREND-CATALOG"; measure ] ->
       Bakhlo_household.Trend.catalog book ~measure
       |> List.map (fun (c : Bakhlo_household.Trend.coordinate) ->
-          String.concat "\t" [ "CATALOG"; c.locus; c.measure ])
+          Samples.row [ "CATALOG"; c.locus; c.measure ])
   | [ "LIQUIDITY"; today; through ] -> liquidity book ~today ~through ~pool:(cells "POOL" body)
   | [ "MULTICURRENCY"; start; stop ] -> multicurrency book ~start ~stop
   | _ -> bad ("question " ^ header)
