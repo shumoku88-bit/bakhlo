@@ -1,21 +1,19 @@
-(* Notty painting of the Shell: styled rows to Notty images, with the colour and
-   glyph rules of the Bonsai adapter. Pure; the terminal loop is Notty_terminal. *)
+(* Notty painting of the Shell: styled rows to Notty images. Pure; the terminal
+   loop is Notty_terminal. *)
 module A = Notty.A
 module I = Notty.I
 module C = Shell_state
 module R = Shell_view
 module P = Ui_preferences
 
-(* Notty rejects control characters (Unicode Cc) and malformed UTF-8; show them
-   escaped, as Bonsai_term's View.text does, instead of dropping user text. *)
-let escape_control code =
-  match code with
+(* Notty refuses control characters and malformed UTF-8. User text is shown, not
+   dropped: a tab as \t, ESC as \027, a broken byte as U+FFFD. *)
+let escape_control = function
   | 8 -> "\\b"
   | 9 -> "\\t"
   | 10 -> "\\n"
   | 13 -> "\\r"
-  | code when code < 8 -> Printf.sprintf "\\00%d" code
-  | code -> Printf.sprintf "\\%s%d" (if code < 32 then "0" else "") code
+  | code -> Printf.sprintf "\\%03d" code
 
 let printable text =
   let buffer = Buffer.create (String.length text) in
@@ -39,24 +37,21 @@ let fit width height image =
   in
   I.pad ~r:(max 0 (width - I.width image)) ~b:(max 0 (height - I.height image)) image
 
-let xterm index =
-  if index < 8 then
-    [| A.black; A.red; A.green; A.yellow; A.blue; A.magenta; A.cyan; A.white |].(index)
-  else if index < 16 then
+let sixteen =
+  A.
     [|
-      A.lightblack;
-      A.lightred;
-      A.lightgreen;
-      A.lightyellow;
-      A.lightblue;
-      A.lightmagenta;
-      A.lightcyan;
-      A.lightwhite;
-    |].(index - 8)
+      black; red; green; yellow; blue; magenta; cyan; white;
+      lightblack; lightred; lightgreen; lightyellow; lightblue; lightmagenta; lightcyan; lightwhite;
+    |]
+[@@ocamlformat "disable"]
+
+(* The 256 indexed colours: 16 named, then a 6x6x6 cube (16 + 36r + 6g + b), then 24 grays. *)
+let xterm index =
+  if index < 16 then sixteen.(index)
   else if index >= 232 then A.gray (index - 232)
   else
     let cube = index - 16 in
-    A.rgb ~r:(cube / 36) ~g:(cube mod 36 / 6) ~b:(cube mod 6)
+    A.rgb ~r:(cube / 36) ~g:(cube / 6 mod 6) ~b:(cube mod 6)
 
 let color (c : P.color) = xterm c.index
 let ( ++ ) = A.( ++ )
@@ -110,127 +105,120 @@ let attributes theme style =
       | C.Series index -> series_attributes theme index
       | C.Spans _ -> fg palette.foreground ++ bg palette.background)
 
+(* An editor's border says what it will do: create, change or cancel. The ANSI
+   slots follow the terminal's own light or dark palette. *)
 let border_attributes theme intent =
   match theme with
   | P.Terminal -> (
-      (* ANSI slots belong to the terminal's light/dark palette too. *)
-      match intent with
-      | `Create -> A.fg A.cyan
-      | `Change -> A.fg A.yellow
-      | `Cancel -> A.fg A.red)
-  | P.Bakhlo_light | P.Bakhlo_dark ->
-      let light = theme = P.Bakhlo_light in
-      let index =
-        match intent with
-        | `Create -> if light then 31 else 67
-        | `Change -> if light then 136 else 179
-        | `Cancel -> if light then 131 else 174
-      in
-      A.fg (xterm index)
+      match intent with `Create -> A.fg A.cyan | `Change -> A.fg A.yellow | `Cancel -> A.fg A.red)
+  | P.Bakhlo_light ->
+      A.fg (xterm (match intent with `Create -> 31 | `Change -> 136 | `Cancel -> 131))
+  | P.Bakhlo_dark ->
+      A.fg (xterm (match intent with `Create -> 67 | `Change -> 179 | `Cancel -> 174))
 
-(* Compose styled glyph runs. [base] is the colour every run starts from (the theme's
-   page or panel colours), so a run's own attributes only add to it. Borders are not
-   part of the input highlight, including the interior edges of side-by-side panes. No
-   presentation glyph participates in navigation, accounting or publication decisions. *)
-let rec lines ?border ?(base = A.empty) theme rows =
-  rows
-  |> List.map (fun (style, row) ->
-      let text ?(attr = A.empty) s = text ~attr:A.(base ++ attr) s in
-      match style with
-      | C.Columns (left_width, left_style, right_style) ->
-          let split = ref 0 and cells = ref 0 in
-          Uutf.String.fold_utf_8
-            (fun () offset -> function
-              | `Uchar c when !cells < left_width ->
-                  let glyph = Ui_render.utf8 c in
-                  cells := !cells + width_of glyph;
-                  split := offset + String.length glyph
-              | `Uchar _ | `Malformed _ -> ())
-            () row;
-          let left = String.sub row 0 !split in
-          let right_start = min (String.length row) (!split + 1) in
-          let right = String.sub row right_start (String.length row - right_start) in
-          I.hcat
-            [
-              lines ?border ~base theme [ (left_style, left) ];
-              text " ";
-              lines ?border ~base theme [ (right_style, right) ];
-            ]
-      | _ -> (
-          let glyphs =
-            Uutf.String.fold_utf_8
-              (fun xs _ -> function `Uchar c -> Ui_render.utf8 c :: xs | `Malformed _ -> xs)
-              [] row
-            |> List.rev
-          in
-          let body_style =
-            match style with
-            | C.Frame | C.Focused_frame -> C.Chrome
-            | C.Input _ | C.Bonsai | C.Entrance -> C.Plain
-            | style -> style
-          in
-          (* A row of spans keeps the style of the span each cell belongs to; each
-             span's width is measured once per row, not once per cell. *)
-          let cell_style =
-            match style with
-            | C.Spans spans ->
-                let styles =
-                  List.concat_map
-                    (fun (span_style, text) -> List.init (width_of text) (fun _ -> span_style))
-                    spans
-                  |> Array.of_list
-                in
-                fun cell -> if cell < Array.length styles then styles.(cell) else C.Plain
-            | _ -> fun _ -> body_style
-          in
-          let edge_attrs =
-            match border with
-            | Some intent -> border_attributes theme intent
-            | None ->
-                attributes theme (if style = C.Focused_frame then C.Focused_frame else C.Frame)
-          in
-          let leaf_attrs = A.fg A.green in
-          let entrance_key_attrs = A.(fg cyan ++ st bold) in
-          let framed_row = String.starts_with ~prefix:"│" row && String.ends_with ~suffix:"│" row in
-          let ruled_row =
-            String.starts_with ~prefix:"╭" row || String.starts_with ~prefix:"╰" row
-          in
-          let total_cells = width_of row in
-          let rec paint cell = function
-            | glyph :: rest when style = C.Bonsai && (glyph = ":" || glyph = ";") ->
-                (leaf_attrs, glyph) :: paint (cell + 1) rest
-            | key :: " " :: rest
-              when style = C.Entrance
-                   && (key = "r" || key = "s" || key = "a" || key = "b" || key = "d")
-                   && (cell = 0 || String.get row (max 0 (cell - 1)) = ' ') ->
-                (entrance_key_attrs, key) :: paint (cell + 1) (" " :: rest)
-            | glyph :: rest ->
-                let attrs =
-                  if
-                    (framed_row && (cell = 0 || cell = total_cells - 1))
-                    || (ruled_row && List.mem glyph [ "─"; "╭"; "╮"; "╰"; "╯" ])
-                  then edge_attrs
-                  else if match style with C.Input caret -> cell = caret | _ -> false then
-                    attributes theme C.Active
-                  else attributes theme (cell_style cell)
-                in
-                (attrs, glyph) :: paint (cell + width_of glyph) rest
-            | [] -> []
-          in
-          let runs =
-            List.fold_left
-              (fun runs (attrs, glyph) ->
-                match runs with
-                | (previous, content) :: rest when A.equal previous attrs ->
-                    (previous, content ^ glyph) :: rest
-                | _ -> (attrs, glyph) :: runs)
-              [] (paint 0 glyphs)
-            |> List.rev
-          in
-          match runs with
-          | [] -> text " " (* Empty content is still a physical terminal row. *)
-          | _ -> I.hcat (List.map (fun (attr, s) -> text ~attr s) runs)))
-  |> I.vcat
+(* "財布" -> ["財"; "布"] *)
+let glyphs row =
+  Uutf.String.fold_utf_8
+    (fun xs _ -> function `Uchar c -> Ui_render.utf8 c :: xs | `Malformed _ -> xs)
+    [] row
+  |> List.rev
+
+(* A Columns row split after its left pane's cells and the one cell between:
+   [panes 4 "財布 x"] is ("財布", "x"). *)
+let panes left_width row =
+  let split = ref 0 and cells = ref 0 in
+  Uutf.String.fold_utf_8
+    (fun () offset -> function
+      | `Uchar c when !cells < left_width ->
+          let glyph = Ui_render.utf8 c in
+          cells := !cells + width_of glyph;
+          split := offset + String.length glyph
+      | `Uchar _ | `Malformed _ -> ())
+    () row;
+  let right = min (String.length row) (!split + 1) in
+  (String.sub row 0 !split, String.sub row right (String.length row - right))
+
+(* Each glyph of a row with its attributes, left to right: a frame's edges in the
+   border colour, the caret as Active, a bonsai leaf green, a Home entrance key
+   cyan, every other cell in its row's style (or its span's). Borders are not part
+   of the input highlight. No presentation glyph takes part in navigation,
+   accounting or publication. *)
+let painted ?border theme style row =
+  let bonsai = style = C.Bonsai and entrance = style = C.Entrance in
+  let caret = match style with C.Input caret -> caret | _ -> -1 in
+  let edge =
+    match border with
+    | Some intent -> border_attributes theme intent
+    | None -> attributes theme (if style = C.Focused_frame then C.Focused_frame else C.Frame)
+  in
+  let framed = String.starts_with ~prefix:"│" row && String.ends_with ~suffix:"│" row in
+  let ruled = String.starts_with ~prefix:"╭" row || String.starts_with ~prefix:"╰" row in
+  let last = width_of row - 1 in
+  let on_edge cell glyph =
+    (framed && (cell = 0 || cell = last))
+    || (ruled && match glyph with "─" | "╭" | "╮" | "╰" | "╯" -> true | _ -> false)
+  in
+  (* A span's width is measured once per row, not once per cell. *)
+  let style_at =
+    match style with
+    | C.Spans spans ->
+        let styles =
+          Array.of_list
+            (List.concat_map
+               (fun (style, text) -> List.init (width_of text) (fun _ -> style))
+               spans)
+        in
+        fun cell -> if cell < Array.length styles then styles.(cell) else C.Plain
+    | C.Frame | C.Focused_frame -> fun _ -> C.Chrome
+    | C.Input _ | C.Bonsai | C.Entrance -> fun _ -> C.Plain
+    | style -> fun _ -> style
+  in
+  let rec paint cell = function
+    | ((":" | ";") as leaf) :: rest when bonsai -> (A.fg A.green, leaf) :: paint (cell + 1) rest
+    | (("r" | "s" | "a" | "b" | "d") as key) :: " " :: rest
+      when entrance && (cell = 0 || row.[cell - 1] = ' ') ->
+        (A.(fg cyan ++ st bold), key) :: paint (cell + 1) (" " :: rest)
+    | glyph :: rest ->
+        let attr =
+          if on_edge cell glyph then edge
+          else if cell = caret then attributes theme C.Active
+          else attributes theme (style_at cell)
+        in
+        (attr, glyph) :: paint (cell + width_of glyph) rest
+    | [] -> []
+  in
+  paint 0 (glyphs row)
+
+(* Neighbouring glyphs with the same attributes make one run. *)
+let runs painted =
+  List.fold_left
+    (fun runs (attr, glyph) ->
+      match runs with
+      | (previous, content) :: rest when A.equal previous attr ->
+          (previous, content ^ glyph) :: rest
+      | _ -> (attr, glyph) :: runs)
+    [] painted
+  |> List.rev
+
+(* Styled rows to an image. [base] is the colour every run starts from (the
+   theme's page or panel colours), so a run's own attributes only add to it. *)
+let rec line ?border ~base theme (style, row) =
+  let text ?(attr = A.empty) s = text ~attr:A.(base ++ attr) s in
+  match style with
+  | C.Columns (left_width, left_style, right_style) ->
+      let left, right = panes left_width row in
+      I.hcat
+        [
+          line ?border ~base theme (left_style, left);
+          text " ";
+          line ?border ~base theme (right_style, right);
+        ]
+  | _ -> (
+      match runs (painted ?border theme style row) with
+      | [] -> text " " (* Empty content is still a physical terminal row. *)
+      | runs -> I.hcat (List.map (fun (attr, s) -> text ~attr s) runs))
+
+let lines ?border ?(base = A.empty) theme rows = I.vcat (List.map (line ?border ~base theme) rows)
 
 (* Theme colours under every run, with a solid backdrop of the same colours. *)
 let page_colors theme = Option.map (fun p -> fg p.P.foreground ++ bg p.background) (P.palette theme)

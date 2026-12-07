@@ -1,5 +1,4 @@
-(* Notty terminal loop: the Shell driven by Notty_unix, painted by Notty_render.
-   Same daily actions and file owner as the Bonsai adapter. *)
+(* Notty terminal loop: the Shell driven by Notty_unix, painted by Notty_render. *)
 module Term = Notty_unix.Term
 module C = Shell_state
 module H = Shell_input
@@ -129,35 +128,27 @@ let run_shell session =
        ~step:(fun dimensions state input -> H.handle ~dimensions ~width_of:N.width_of state input)
        (C.initial session))
 
-type first_run_result =
-  | First_run_created of F.t
-  | First_run_cancelled
-  | First_run_failed of string
+let interactive () = Unix.isatty Unix.stdin && Unix.isatty Unix.stdout
 
+(* A refusal or file error as the first-run screen shows it: "Permission denied". *)
+let tried f =
+  try Ok (f ()) with
+  | F.Refused why | Sys_error why -> Error why
+  | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+
+(* The first-run screen: a new book, or [None] when it was cancelled or refused. *)
 let start_first_run path read_error =
-  F.require (Unix.isatty Unix.stdin && Unix.isatty Unix.stdout) "interactive-tty-required";
-  let outcome = ref None in
-  let step (width, height) state input =
+  F.require (interactive ()) "interactive-tty-required";
+  let created = ref None in
+  let step dimensions state input =
     match First_run.handle state input with
     | First_run.Continue next -> Some next
-    | First_run.Cancel ->
-        outcome := Some First_run_cancelled;
-        None
-    | First_run.Create _
-      when not (First_run.ready_to_create ~dimensions:(width, height) ~width_of:N.width_of state) ->
+    | First_run.Cancel -> None
+    | First_run.Create _ when not (First_run.ready_to_create ~dimensions ~width_of:N.width_of state)
+      ->
         Some (First_run.refuse_confirmation state)
-    | First_run.Create details ->
-        (try
-           outcome :=
-             Some
-               (First_run_created
-                  (F.create_empty ~path:details.destination ~measure:details.measure
-                     ~scale:details.scale))
-         with
-        | F.Refused why -> outcome := Some (First_run_failed why)
-        | Unix.Unix_error (error, _, _) ->
-            outcome := Some (First_run_failed (Unix.error_message error))
-        | Sys_error why -> outcome := Some (First_run_failed why));
+    | First_run.Create { destination; measure; scale } ->
+        created := Some (tried (fun () -> F.create_empty ~path:destination ~measure ~scale));
         None
   in
   ignore
@@ -169,25 +160,17 @@ let start_first_run path read_error =
          (N.lines P.Terminal rows |> N.fit width height, cursor))
        ~step
        (First_run.initial ~source_path:path ~read_error));
-  match !outcome with
-  | Some (First_run_created session) -> Some session
-  | Some First_run_cancelled | None -> None
-  | Some (First_run_failed why) ->
+  match !created with
+  | None -> None
+  | Some (Ok session) -> Some session
+  | Some (Error why) ->
       prerr_endline
         ("First-run creation refused: " ^ why ^ ". Inspect the destination; no retry was attempted.");
       None
 
-let run_loaded session = run_shell session
-
 let run path =
-  match
-    try Ok (F.load path) with
-    | F.Refused why -> Error why
-    | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
-    | Sys_error why -> Error why
-  with
+  match tried (fun () -> F.load path) with
   | Ok session ->
-      F.require (Unix.isatty Unix.stdin && Unix.isatty Unix.stdout) "interactive-tty-required";
-      run_loaded session
-  | Error why -> (
-      match start_first_run path why with None -> () | Some session -> run_loaded session)
+      F.require (interactive ()) "interactive-tty-required";
+      run_shell session
+  | Error why -> Option.iter run_shell (start_first_run path why)

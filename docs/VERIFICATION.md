@@ -11,6 +11,27 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/app (2026-12-08)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- Painting, old (`bc8f1b9`) against new on the same inputs, comparing the ANSI bytes:
+  `printable` over every code point below U+30000 and 20,000 random strings with
+  controls and broken UTF-8; the 256 indexed colours; the border of each theme and
+  intent; random styled rows (every style, nested Columns, Spans, carets, frames,
+  rules, Home entrance keys, bonsai leaves, wide and control characters; an exception
+  counts as a result); `render` over every render case, theme and nine sizes, then
+  random keys from each. Four seeds, 1,000,222 comparisons, 77,922 screens, 0
+  differences. Planted bugs in the new painting, one at a time: 28 planted, 28 caught
+  (2 to 10,989 differences, two by an exception).
+- First run on a real PTY (100x30), old binary against new: cancel, create (then
+  the Shell and Ctrl-Q), creation refused (the directory made read-only before the
+  last Enter), an unreadable book and a malformed one; the read failure shown, the
+  files left, the last lines and the exit code were the same. Planted bugs in the new
+  first run: 3 planted, 3 caught (the malformed book was added for the third).
+- Timing (every render case in three themes at 174x43 with its ANSI bytes, median of
+  21 rounds, three runs): old 2.818 / 2.782 / 2.788 ms a screen, new 2.774 / 2.776 /
+  2.766, old again 2.778 / 2.792 / 2.797: within the noise.
+
 ## Name Record's focus places and the return from Original amount (2026-12-07)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
