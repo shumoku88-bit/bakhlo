@@ -164,6 +164,10 @@ let of_plan ?day ~book (plan : B.plan) =
 (* Focus order: 0 date, 1 description, 2 Measure, then Locus and amount for each
    posting, then the actions Preview, Add row, Drop row and Cancel from [action_start]. *)
 let action_start t = 3 + (2 * List.length t.rows)
+let on_last_amount t = t.focus = action_start t - 1
+let on_preview t = t.focus = action_start t
+let on_add_row t = t.focus = action_start t + 1
+let on_drop_row t = t.focus = action_start t + 2
 let on_cancel t = t.focus = action_start t + 3
 
 let border_intent t =
@@ -542,11 +546,13 @@ let other_field = function
 
 let original_key ~book t ed key =
   let editing ed = { t with phase = Original ed; cursor = None; notice = "" } in
-  let back notice = { t with phase = Form; cursor = None; notice } in
+  let back original_amount notice =
+    { t with phase = Form; original_amount; cursor = None; notice }
+  in
   match key with
   | `Tab, ([] | [ `Shift ]) -> editing { ed with field = other_field ed.field }
-  | `ASCII 'd', [ `Ctrl ] -> { (back (tr "Original amount cleared.")) with original_amount = None }
-  | `ASCII 'o', [ `Ctrl ] -> back ""
+  | `ASCII 'd', [ `Ctrl ] -> back None (tr "Original amount cleared.")
+  | `ASCII 'o', [ `Ctrl ] -> back t.original_amount ""
   | `Enter, [] -> (
       let measure = String.trim ed.measure in
       if measure = "" || (not (safe_text measure)) || String.contains measure ' ' then
@@ -559,7 +565,7 @@ let original_key ~book t ed key =
         match B.parse_amount book ~measure ed.amount with
         | Error why ->
             with_notice t (Amount_refusal.say ~book ~measure ~field:"Original amount" why)
-        | Ok quanta -> { (back "") with original_amount = Some (measure, quanta) })
+        | Ok quanta -> back (Some (measure, quanta)) "")
   | key, [] -> line_edit t ~value:(original_value ed) key (edit_original t ed)
   | _ -> t
 
@@ -597,16 +603,18 @@ let date_refuses t text =
   t.focus = 0
   && ((not (String.for_all is_date_char text)) || (String.length (value t) >= 10 && t.cursor = None))
 
-(* Enter fills the offered remainder or takes the Locus candidate; on an action it
-   presses it (Cancel closes in [handle]); elsewhere it moves on. *)
+(* Enter fills the offered remainder or takes the Locus candidate; from the last
+   amount it previews, on an action it presses it (Cancel closes in [handle]);
+   elsewhere it moves on. *)
 let enter ~book ~preview t =
-  match (remainder ~book t, t.focus - action_start t) with
-  | Some amount, _ -> set_value t (B.format book t.measure amount)
-  | None, _ when is_locus t -> accept ~book t
-  | None, (-1 | 0) -> preview t
-  | None, 1 -> add_row t
-  | None, 2 -> drop_row t
-  | None, _ -> move_focus t 1
+  match remainder ~book t with
+  | Some amount -> set_value t (B.format book t.measure amount)
+  | None ->
+      if is_locus t then accept ~book t
+      else if on_last_amount t || on_preview t then preview t
+      else if on_add_row t then add_row t
+      else if on_drop_row t then drop_row t
+      else move_focus t 1
 
 let form_key ~book ~preview t key =
   match key with

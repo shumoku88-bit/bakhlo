@@ -11,6 +11,15 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Name Record's focus places and the return from Original amount (2026-12-07)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The Record of `833c6ee` and this one, driven directly as in the entry below: 1,500
+  runs, 129,082 keys, 0 differences. Planted bugs in the changed lines, one at a
+  time (Enter on the last amount, Add row and Drop row, the focus places moved by one,
+  the original amount on Ctrl-D, Ctrl-O and Enter): 8 planted, 8 caught (14 to 181
+  differences). Not timed: Enter now asks at most five questions of a focus number.
+
 ## Finish tui/shell/record_session.ml handle (2026-12-07)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
