@@ -28,8 +28,7 @@
 変わるときは先に聞く。コミットの件名は`Finish <path>`、済んだら行を消す。
 済んだもの：`household/amount.ml`（`53255fd`）と`Finish`の件名のコミット。内側（household）から外側（tui）へ、小さいものから。
 
-- `tui/`：画面（`screens`）と`shell`は済んだ。`shell`は`record_session.ml`の`handle`（約250行の
-  1関数）だけ次に残る。そのあと`app`（942行）、`scenarios`（10,534）。
+- `tui/`：画面（`screens`）と`shell`は済んだ。次は`app`（942行）、そのあと`scenarios`（10,534）。
 
 ## きっかけを待つ
 
@@ -46,6 +45,9 @@
   急いで消さない。消すなら約2,900行（画面、`household/trend`、`test/reports/trend-*`、`ui_chart`の
   複数系列と`Series`の色、shellの行き先）、book.txtと設定の移行なし。`AGENTS.md`の2026-10-22の
   「Trend look」も外す。
+- 簡単入力の速さ：遅く感じたら。`quick_capture.ml`の`templates_for`（と`descriptions_for`）は、同じ
+  説明の過去記録の数Nに対してN²で、約36,500回使った説明では1キー約33秒、Tabで約50秒（検証記録の
+  「Finish tui/shell」）。まとめ方を1回の走査に替えれば表示は同じまま直る（2026-12-07、moko）。
 
 ## 要判断
 

@@ -164,17 +164,16 @@ let of_plan ?day ~book (plan : B.plan) =
 (* Focus order: 0 date, 1 description, 2 Measure, then Locus and amount for each
    posting, then the actions Preview, Add row, Drop row and Cancel from [action_start]. *)
 let action_start t = 3 + (2 * List.length t.rows)
+let on_cancel t = t.focus = action_start t + 3
 
 let border_intent t =
-  if
-    match t.phase with
-    | Review review -> review.action = Cancel_action
-    | _ -> t.focus = action_start t + 3
-  then `Cancel
-  else
-    match t.mode with
-    | A.Actual R.New | A.Plan_new -> `Create
-    | A.Actual (R.Edit _) | A.Actual (R.Pay _) | A.Plan_edit _ -> `Change
+  let cancelling =
+    match t.phase with Review review -> review.action = Cancel_action | _ -> on_cancel t
+  in
+  match t.mode with
+  | _ when cancelling -> `Cancel
+  | A.Actual R.New | A.Plan_new -> `Create
+  | A.Actual (R.Edit _) | A.Actual (R.Pay _) | A.Plan_edit _ -> `Change
 
 let surface_dimensions (width, height) =
   let width = max 0 width and height = max 0 height in
@@ -457,19 +456,16 @@ let review_geometry ~book ~dimensions:(width, height) ~width_of t review =
   let last = max 0 (List.length lines - available) in
   (available, lines, min last (max 0 review.scroll), last)
 
-let scroll_review ~book ~dimensions ~width_of t delta endpoint =
-  match t.phase with
-  | Quick _ | Form | Original _ | Enabling -> t
-  | Review review ->
-      let capacity, _, scroll, last = review_geometry ~book ~dimensions ~width_of t review in
-      let next =
-        match endpoint with
-        | Some false -> 0
-        | Some true -> last
-        | None ->
-            scroll + if abs delta = 1 then delta else (if delta < 0 then -1 else 1) * max 1 capacity
-      in
-      { t with phase = Review { review with scroll = max 0 (min last next) } }
+let scroll_review ~book ~dimensions ~width_of t review move =
+  let capacity, _, scroll, last = review_geometry ~book ~dimensions ~width_of t review in
+  let next =
+    match move with
+    | `Line delta -> scroll + delta
+    | `Page delta -> scroll + (delta * max 1 capacity)
+    | `Top -> 0
+    | `Bottom -> last
+  in
+  { t with phase = Review { review with scroll = max 0 (min last next) } }
 
 let safe_text text =
   Uutf.String.fold_utf_8
@@ -478,267 +474,217 @@ let safe_text text =
 
 let is_date_char = function '0' .. '9' | '-' | '/' | '.' -> true | _ -> false
 
-let rec handle ~new_id ~book ~base_revision ~blocked ~dimensions ~width_of t
-    (input : Ui_input.input) =
-  let update t = Updated t in
-  match (input, t.paste) with
-  | `Paste `Start, _ -> update { t with paste = Some ("", false) }
-  | `Paste `End, Some (text, invalid) -> (
-      let t = { t with paste = None } in
-      if blocked then update t
-      else if invalid || not (safe_text text) then
-        update (with_notice t (tr "Paste refused: use one printable line; no control keys."))
+(* Ctrl letters act the same in either case. *)
+let lower = function
+  | `ASCII c, [ `Ctrl ] -> (`ASCII (Char.lowercase_ascii c), [ `Ctrl ])
+  | key -> key
+
+(* A key on a text field: a caret move keeps the text, an edit goes through [apply]. *)
+let line_edit t ~value key apply =
+  match Line_edit.edit ~value ~cursor:t.cursor key with
+  | Some (updated, cursor) when updated = value -> { t with cursor }
+  | Some edit -> apply edit
+  | None -> t
+
+(* A bracketed paste gathers its text first. A key that types nothing refuses the
+   whole paste when it ends, and [safe_text] refuses control characters then. *)
+let collect (text, invalid) = function
+  | `ASCII c, [] -> (text ^ String.make 1 c, invalid)
+  | `Uchar c, [] -> (text ^ O.utf8 c, invalid)
+  | _ -> (text, true)
+
+let pasted ~blocked t (text, invalid) =
+  if blocked then t
+  else if invalid || not (safe_text text) then
+    with_notice t (tr "Paste refused: use one printable line; no control keys.")
+  else
+    match t.phase with
+    | Quick q -> { t with phase = Quick (Quick_capture.insert q text) }
+    | Original ed ->
+        let updated, cursor = Line_edit.insert ~value:(original_value ed) ~cursor:t.cursor text in
+        edit_original t ed (updated, Some cursor)
+    | Review _ | Enabling -> t
+    | Form when t.focus >= action_start t -> t
+    | Form when t.focus = 0 && not (String.for_all is_date_char (String.trim text)) ->
+        with_notice t (tr "Invalid date format; enter YYYY-MM-DD.")
+    | Form -> insert t text
+
+(* Publish only a Preview the household could read whole: room for it, and
+   scrolled to its end. *)
+let publish_refusal ~book ~blocked ~dimensions ~width_of t review =
+  let width, height = dimensions in
+  let capacity, _, scroll, last = review_geometry ~book ~dimensions ~width_of t review in
+  if blocked then Some (tr "Writes are stopped; the draft is retained.")
+  else if width < 32 || height < 12 || capacity < 1 then
+    Some (tr "Not enough room to review publication; enlarge the terminal.")
+  else if height < 16 && last > 0 then
+    Some (tr "Not enough room for the whole preview; enlarge the terminal.")
+  else if scroll < last then Some (tr "Review to the end before Publish.")
+  else None
+
+let review_key ~book ~dimensions ~width_of t review key =
+  let act action = { t with phase = Review { review with action } } in
+  let scroll move = scroll_review ~book ~dimensions ~width_of t review move in
+  match key with
+  | `Tab, [] | `Arrow `Right, [] -> act (next_review_action review.action)
+  | `Tab, [ `Shift ] | `Arrow `Left, [] -> act (previous_review_action review.action)
+  | `Arrow `Up, [] | `ASCII 'k', [] -> scroll (`Line (-1))
+  | `Arrow `Down, [] | `ASCII 'j', [] -> scroll (`Line 1)
+  | `Page `Up, [] | `ASCII 'u', [ `Ctrl ] -> scroll (`Page (-1))
+  | `Page `Down, [] | `ASCII 'd', [ `Ctrl ] -> scroll (`Page 1)
+  | `Home, [] -> scroll `Top
+  | `End, [] -> scroll `Bottom
+  | _ -> t
+
+let other_field = function
+  | Original_measure -> Original_amount
+  | Original_amount -> Original_measure
+
+let original_key ~book t ed key =
+  let editing ed = { t with phase = Original ed; cursor = None; notice = "" } in
+  let back notice = { t with phase = Form; cursor = None; notice } in
+  match key with
+  | `Tab, ([] | [ `Shift ]) -> editing { ed with field = other_field ed.field }
+  | `ASCII 'd', [ `Ctrl ] -> { (back (tr "Original amount cleared.")) with original_amount = None }
+  | `ASCII 'o', [ `Ctrl ] -> back ""
+  | `Enter, [] -> (
+      let measure = String.trim ed.measure in
+      if measure = "" || (not (safe_text measure)) || String.contains measure ' ' then
+        with_notice t (tr "Enter a nonempty single-line original Measure token.")
+      else if not (List.mem_assoc measure (B.measures book)) then
+        with_notice t
+          (Amount_refusal.say ~book ~measure ~field:"Original Measure" "unknown-measure")
+      else if ed.field = Original_measure then editing { ed with field = Original_amount }
       else
-        match t.phase with
-        | Quick q -> update { t with phase = Quick (Quick_capture.insert q text) }
-        | Original ed ->
-            let updated, cursor =
-              Line_edit.insert ~value:(original_value ed) ~cursor:t.cursor text
-            in
-            update (edit_original t ed (updated, Some cursor))
-        | Review _ | Enabling -> update t
-        | Form ->
-            if t.focus >= action_start t then update t
-            else if t.focus = 0 && not (String.for_all is_date_char (String.trim text)) then
-              update (with_notice t (tr "Invalid date format; enter YYYY-MM-DD."))
-            else update (insert t text))
-  | `Key (`ASCII c, []), Some (text, invalid) ->
-      update
-        {
-          t with
-          paste = Some (text ^ String.make 1 c, invalid || Char.code c < 32 || Char.code c = 127);
-        }
-  | `Key (`Uchar c, []), Some (text, invalid) ->
-      update { t with paste = Some (text ^ O.utf8 c, invalid || not (Line_edit.printable c)) }
-  | `Key _, Some (text, _) -> update { t with paste = Some (text, true) }
-  | `Key (button, mods), None -> (
-      (* Ctrl letters act the same in either case. *)
-      let button =
-        match (button, mods) with
-        | `ASCII c, [ `Ctrl ] -> `ASCII (Char.lowercase_ascii c)
-        | _ -> button
-      in
-      match t.phase with
-      | Quick q -> (
-          match (button, mods) with
-          | `ASCII _, [ `Ctrl ] -> (
-              (* Record's control keys continue in the full form, then act there. *)
-              match Quick_capture.update ~book q (`Key (`Tab, [])) with
-              | Quick_capture.Edit p ->
-                  handle ~new_id ~book ~base_revision ~blocked ~dimensions ~width_of (of_quick p t)
-                    input
-              | _ -> update t)
-          | _ -> (
-              match Quick_capture.update ~book q input with
-              | Quick_capture.Stay q -> update { t with phase = Quick q }
-              | Quick_capture.Cancel -> Closed t
-              | Quick_capture.Edit p -> update (of_quick p t)
-              | Quick_capture.Preview p ->
-                  update (preview ~new_id ~book ~base_revision ~blocked (of_quick p t))))
-      (* Esc holds the draft from every other phase. *)
-      | _ when (button, mods) = (`Escape, []) -> Closed { t with phase = Form; paste = None }
-      | Enabling -> (
-          match (button, mods) with
-          | `Enter, [] -> if blocked then update t else Enable_unresolved t
-          | (`ASCII ('e' | 'E') | `Backspace), [] -> update { t with phase = Form; notice = "" }
-          | _ -> update t)
-      | Review review -> (
-          match (button, mods) with
-          | `Tab, [] | `Arrow `Right, [] ->
-              update
-                { t with phase = Review { review with action = next_review_action review.action } }
-          | `Tab, [ `Shift ] | `Arrow `Left, [] ->
-              update
-                {
-                  t with
-                  phase = Review { review with action = previous_review_action review.action };
-                }
-          | `Arrow `Up, [] | `ASCII 'k', [] ->
-              update (scroll_review ~book ~dimensions ~width_of t (-1) None)
-          | `Arrow `Down, [] | `ASCII 'j', [] ->
-              update (scroll_review ~book ~dimensions ~width_of t 1 None)
-          | `Page `Up, [] | `ASCII 'u', [ `Ctrl ] ->
-              update (scroll_review ~book ~dimensions ~width_of t (-2) None)
-          | `Page `Down, [] | `ASCII 'd', [ `Ctrl ] ->
-              update (scroll_review ~book ~dimensions ~width_of t 2 None)
-          | `Home, [] -> update (scroll_review ~book ~dimensions ~width_of t 0 (Some false))
-          | `End, [] -> update (scroll_review ~book ~dimensions ~width_of t 0 (Some true))
-          | `Enter, [] -> (
-              match review.action with
-              | Edit_action -> update { t with phase = Form; notice = "" }
-              | Cancel_action -> Closed { t with phase = Form }
-              | Publish_action when blocked ->
-                  update (with_notice t (tr "Writes are stopped; the draft is retained."))
-              | Publish_action ->
-                  let width, height = dimensions in
-                  let capacity, _, scroll, last =
-                    review_geometry ~book ~dimensions ~width_of t review
-                  in
-                  if width < 32 || height < 12 || capacity < 1 then
-                    update
-                      (with_notice t
-                         (tr "Not enough room to review publication; enlarge the terminal."))
-                  else if height < 16 && last > 0 then
-                    update
-                      (with_notice t
-                         (tr "Not enough room for the whole preview; enlarge the terminal."))
-                  else if scroll < last then
-                    update (with_notice t (tr "Review to the end before Publish."))
-                  else Publish (review.payload, review.base_revision, t))
-          | _ -> update t)
-      | (Original _ | Form) when blocked -> update t
-      | Original ed -> (
-          match (button, mods) with
-          | `Tab, [] | `Tab, [ `Shift ] ->
-              update
-                {
-                  t with
-                  phase =
-                    Original
-                      {
-                        ed with
-                        field =
-                          (match ed.field with
-                          | Original_measure -> Original_amount
-                          | Original_amount -> Original_measure);
-                      };
-                  cursor = None;
-                  notice = "";
-                }
-          | `ASCII 'd', [ `Ctrl ] ->
-              update
-                {
-                  t with
-                  original_amount = None;
-                  phase = Form;
-                  cursor = None;
-                  notice = tr "Original amount cleared.";
-                }
-          | `ASCII 'o', [ `Ctrl ] -> update { t with phase = Form; cursor = None; notice = "" }
-          | `Enter, [] -> (
-              let trimmed_m = String.trim ed.measure in
-              if trimmed_m = "" || (not (safe_text trimmed_m)) || String.contains trimmed_m ' ' then
-                update (with_notice t (tr "Enter a nonempty single-line original Measure token."))
-              else
-                match List.assoc_opt trimmed_m (B.measures book) with
-                | None ->
-                    update
-                      (with_notice t
-                         (Amount_refusal.say ~book ~measure:trimmed_m ~field:"Original Measure"
-                            "unknown-measure"))
-                | Some _ -> (
-                    if ed.field = Original_measure then
-                      update
-                        {
-                          t with
-                          phase = Original { ed with field = Original_amount };
-                          cursor = None;
-                          notice = "";
-                        }
-                    else
-                      match B.parse_amount book ~measure:trimmed_m ed.amount with
-                      | Error why ->
-                          update
-                            (with_notice t
-                               (Amount_refusal.say ~book ~measure:trimmed_m ~field:"Original amount"
-                                  why))
-                      | Ok quanta ->
-                          update
-                            {
-                              t with
-                              original_amount = Some (trimmed_m, quanta);
-                              phase = Form;
-                              cursor = None;
-                              notice = "";
-                            }))
-          | key, [] -> (
-              let value = original_value ed in
-              match Line_edit.edit ~value ~cursor:t.cursor key with
-              | Some (updated, cursor) when updated = value -> update { t with cursor }
-              | Some edit -> update (edit_original t ed edit)
-              | None -> update t)
-          | _ -> update t)
-      | Form -> (
-          match (button, mods) with
-          | `ASCII 'o', [ `Ctrl ] -> (
-              if is_plan t then update t
-              else
-                match t.mode with
-                | A.Actual (R.Edit _) ->
-                    update
-                      (with_notice t
-                         (tr "Original amount is not changed by the current Correction editor."))
-                | A.Actual (R.Pay _) ->
-                    update
-                      (with_notice t
-                         (tr
-                            "Original amount is available from new Actual Record, not Scheduled \
-                             completion."))
-                | A.Actual R.New -> (
-                    match t.original_amount with
-                    | None ->
-                        let measure = Book_display.recent_measure book ~except:[ t.measure ] in
-                        let ed = { measure; amount = ""; field = Original_measure } in
-                        update { t with phase = Original ed; cursor = None; notice = "" }
-                    | Some (m, q) -> (
-                        match List.assoc_opt m (B.measures book) with
-                        | Some scale ->
-                            let ed =
-                              {
-                                measure = m;
-                                amount = Bakhlo_household.Amount.format ~decimals:scale q;
-                                field = Original_measure;
-                              }
-                            in
-                            update { t with phase = Original ed; cursor = None; notice = "" }
-                        | None ->
-                            update
-                              (with_notice t
-                                 (Amount_refusal.say ~book ~measure:m ~field:"Original Measure"
-                                    "unknown-measure"))))
-                | A.Plan_new | A.Plan_edit _ -> update t)
-          | `Tab, [] -> update (move_focus t 1)
-          | `Tab, [ `Shift ] -> update (move_focus t (-1))
-          | `ASCII 'n', [ `Ctrl ] -> update (add_row t)
-          | `ASCII 'd', [ `Ctrl ] -> update (drop_row t)
-          | `ASCII 'u', [ `Ctrl ] -> update (fill_unresolved_remainder ~book t)
-          | `ASCII 's', [ `Ctrl ] -> update (preview ~new_id ~book ~base_revision ~blocked t)
-          | `Enter, [] -> (
-              match remainder ~book t with
-              | Some amount -> update (set_value t (B.format book t.measure amount))
-              | None ->
-                  if is_locus t then update (accept ~book t)
-                  else if t.focus = action_start t || t.focus = action_start t - 1 then
-                    update (preview ~new_id ~book ~base_revision ~blocked t)
-                  else if t.focus = action_start t + 1 then update (add_row t)
-                  else if t.focus = action_start t + 2 then drop_row t |> update
-                  else if t.focus = action_start t + 3 then Closed t
-                  else update (move_focus t 1))
-          | (`Arrow `Up, [] | `Arrow `Down, []) when is_locus t ->
-              let choices = candidates ~book t in
-              let n = List.length choices in
-              let delta = if button = `Arrow `Up then -1 else 1 in
-              update { t with candidate = (if n = 0 then 0 else (t.candidate + delta + n) mod n) }
-          | `Arrow `Right, [] when is_locus t -> update (accept ~book t)
-          | key, [] when t.focus < action_start t -> (
-              (* The date takes only date characters, at most ten of them. *)
-              let date_refuses text =
-                t.focus = 0
-                && ((not (String.for_all is_date_char text))
-                   || (String.length (value t) >= 10 && t.cursor = None))
-              in
-              match Line_edit.typed key with
-              | Some text when date_refuses text -> update t
-              | _ -> (
-                  match Line_edit.edit ~value:(value t) ~cursor:t.cursor key with
-                  | Some (updated, cursor) when updated = value t -> update { t with cursor }
-                  | Some edit -> update (edit_value t edit)
-                  | None -> update t))
-          | _ -> update t))
-  | `End, _ ->
-      let phase = match t.phase with Review _ -> Form | phase -> phase in
-      Closed { t with paste = None; phase }
-  | `Resize _, _ | `Mouse _, _ | `Paste `End, None -> update t
+        match B.parse_amount book ~measure ed.amount with
+        | Error why ->
+            with_notice t (Amount_refusal.say ~book ~measure ~field:"Original amount" why)
+        | Ok quanta -> { (back "") with original_amount = Some (measure, quanta) })
+  | key, [] -> line_edit t ~value:(original_value ed) key (edit_original t ed)
+  | _ -> t
+
+(* Ctrl-O: only a new Actual records an original amount. *)
+let open_original ~book t =
+  let editing measure amount =
+    {
+      t with
+      phase = Original { measure; amount; field = Original_measure };
+      cursor = None;
+      notice = "";
+    }
+  in
+  match (t.mode, t.original_amount) with
+  | (A.Plan_new | A.Plan_edit _), _ -> t
+  | A.Actual (R.Edit _), _ ->
+      with_notice t (tr "Original amount is not changed by the current Correction editor.")
+  | A.Actual (R.Pay _), _ ->
+      with_notice t
+        (tr "Original amount is available from new Actual Record, not Scheduled completion.")
+  | A.Actual R.New, None -> editing (Book_display.recent_measure book ~except:[ t.measure ]) ""
+  | A.Actual R.New, Some (measure, quanta) -> (
+      match List.assoc_opt measure (B.measures book) with
+      | Some scale -> editing measure (Bakhlo_household.Amount.format ~decimals:scale quanta)
+      | None ->
+          with_notice t
+            (Amount_refusal.say ~book ~measure ~field:"Original Measure" "unknown-measure"))
+
+let next_candidate ~book t delta =
+  let n = List.length (candidates ~book t) in
+  { t with candidate = (if n = 0 then 0 else (t.candidate + delta + n) mod n) }
+
+(* The date takes only date characters, at most ten of them. *)
+let date_refuses t text =
+  t.focus = 0
+  && ((not (String.for_all is_date_char text)) || (String.length (value t) >= 10 && t.cursor = None))
+
+(* Enter fills the offered remainder or takes the Locus candidate; on an action it
+   presses it (Cancel closes in [handle]); elsewhere it moves on. *)
+let enter ~book ~preview t =
+  match (remainder ~book t, t.focus - action_start t) with
+  | Some amount, _ -> set_value t (B.format book t.measure amount)
+  | None, _ when is_locus t -> accept ~book t
+  | None, (-1 | 0) -> preview t
+  | None, 1 -> add_row t
+  | None, 2 -> drop_row t
+  | None, _ -> move_focus t 1
+
+let form_key ~book ~preview t key =
+  match key with
+  | `ASCII 'o', [ `Ctrl ] -> open_original ~book t
+  | `ASCII 'n', [ `Ctrl ] -> add_row t
+  | `ASCII 'd', [ `Ctrl ] -> drop_row t
+  | `ASCII 'u', [ `Ctrl ] -> fill_unresolved_remainder ~book t
+  | `ASCII 's', [ `Ctrl ] -> preview t
+  | `Tab, [] -> move_focus t 1
+  | `Tab, [ `Shift ] -> move_focus t (-1)
+  | `Enter, [] -> enter ~book ~preview t
+  | `Arrow `Up, [] when is_locus t -> next_candidate ~book t (-1)
+  | `Arrow `Down, [] when is_locus t -> next_candidate ~book t 1
+  | `Arrow `Right, [] when is_locus t -> accept ~book t
+  | key, [] when t.focus < action_start t -> (
+      match Line_edit.typed key with
+      | Some text when date_refuses t text -> t
+      | _ -> line_edit t ~value:(value t) key (edit_value t))
+  | _ -> t
+
+let enabling_key ~blocked t key =
+  match key with
+  | `Enter, [] -> if blocked then Updated t else Enable_unresolved t
+  | (`ASCII ('e' | 'E') | `Backspace), [] -> Updated { t with phase = Form; notice = "" }
+  | _ -> Updated t
+
+let review_enter ~book ~blocked ~dimensions ~width_of t review =
+  match review.action with
+  | Edit_action -> Updated { t with phase = Form; notice = "" }
+  | Cancel_action -> Closed { t with phase = Form }
+  | Publish_action -> (
+      match publish_refusal ~book ~blocked ~dimensions ~width_of t review with
+      | Some why -> Updated (with_notice t why)
+      | None -> Publish (review.payload, review.base_revision, t))
+
+let quick_key ~book ~preview t q key =
+  match Quick_capture.update ~book q (`Key key) with
+  | Quick_capture.Stay q -> Updated { t with phase = Quick q }
+  | Quick_capture.Cancel -> Closed t
+  | Quick_capture.Edit p -> Updated (of_quick p t)
+  | Quick_capture.Preview p -> Updated (preview (of_quick p t))
+
+(* Record's control keys leave quick capture for the full form, then act there. *)
+let to_form ~book t q =
+  match Quick_capture.update ~book q (`Key (`Tab, [])) with
+  | Quick_capture.Edit p -> Some (of_quick p t)
+  | _ -> None
+
+(* Input ended: the draft is held, and a Preview goes back to its form. *)
+let put_away t =
+  { t with paste = None; phase = (match t.phase with Review _ -> Form | phase -> phase) }
+
+(* One key or paste. Every way out of the Record is here; the keys of each phase
+   only change the draft. *)
+let handle ~new_id ~book ~base_revision ~blocked ~dimensions ~width_of t (input : Ui_input.input) =
+  let preview t = preview ~new_id ~book ~base_revision ~blocked t in
+  let rec on_key t key =
+    match (t.phase, key) with
+    | Quick q, (`ASCII _, [ `Ctrl ]) -> (
+        match to_form ~book t q with Some t -> on_key t key | None -> Updated t)
+    | Quick q, _ -> quick_key ~book ~preview t q key
+    (* Esc holds the draft from every other phase. *)
+    | _, (`Escape, []) -> Closed { t with phase = Form }
+    | Enabling, _ -> enabling_key ~blocked t key
+    | Review review, (`Enter, []) -> review_enter ~book ~blocked ~dimensions ~width_of t review
+    | Review review, _ -> Updated (review_key ~book ~dimensions ~width_of t review key)
+    | (Original _ | Form), _ when blocked -> Updated t
+    | Original ed, _ -> Updated (original_key ~book t ed key)
+    | Form, (`Enter, []) when on_cancel t -> Closed t
+    | Form, _ -> Updated (form_key ~book ~preview t key)
+  in
+  match (input, t.paste) with
+  | `Paste `Start, _ -> Updated { t with paste = Some ("", false) }
+  | `Paste `End, Some paste -> Updated (pasted ~blocked { t with paste = None } paste)
+  | `Key key, Some paste -> Updated { t with paste = Some (collect paste key) }
+  | `Key key, None -> on_key t (lower key)
+  | `End, _ -> Closed (put_away t)
+  | `Resize _, _ | `Mouse _, _ | `Paste `End, None -> Updated t
 
 let field_text ~width_of width active cursor label text =
   let label_width = min 13 (max 0 (width / 2)) in

@@ -11,6 +11,32 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Finish tui/shell/record_session.ml handle (2026-12-07)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0).
+- The old Record (`833c6ee`) and the new one were driven directly, side by side: 1,500
+  runs, 129,082 keys (half of them every row filled, then Ctrl-U and a Preview scrolled
+  with j, Page Down, Home and End, some with a date pasted with spaces around it; 661
+  through the Enable screen, 25 published), half of the runs at one terminal size and
+  half at a size changed every key; comparing the screen, the result, the draft and
+  the border after every key, 0 differences. The whole Shell over the same files as in
+  "Finish tui/shell": 1,200 runs, 283,450 keys (604 published, 11,140 steps with writes
+  stopped), 0 differences.
+- Planted bugs, one at a time, in the new handle (Record 600 runs; the Shell 80 when
+  Record showed none): 35 planted, 34 caught (1 to 548 differences). Not caught, and
+  no input shows it: a paste on Preview ignored by `>` instead of `>=` (inserting there
+  changes nothing). Two showed 0 at first: Home in a Preview (the terminal size changed
+  with every key, so the next size took the scroll back before it showed; caught once
+  half the runs keep one size) and the date paste kept untrimmed (caught once a date
+  with spaces around it is pasted on purpose).
+- Timing at 109,500 entries (the reader's keys through the Shell, each with a paint,
+  median of 21 rounds, old / new / old again, ms): Tab to the full form 4.7 / 4.9 / 4.9,
+  a key in the form 4.6 / 4.6 / 4.6, Ctrl-S Preview 5.3 / 5.3 / 5.3, j in the Preview
+  4.5 / 4.5 / 4.5, Tab in the Preview 4.8 / 4.7 / 4.7, to Actual 564 / 560 / 567: all
+  within the noise. Typing in quick capture was left out: it is the same code before and
+  after, and with this book's description used 36,500 times each key takes about 33 s
+  (see `tasks/todo.md`).
+
 ## Finish tui/shell (2026-12-07)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).
