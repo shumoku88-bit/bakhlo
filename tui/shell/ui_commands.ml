@@ -21,7 +21,6 @@ type action =
   | Pace_pool
   | Cycle_boundaries
   | Balance_display
-  | Trend_locus
   | Multicurrency_spend
 
 type item = Group of page | Action of action
@@ -59,7 +58,6 @@ let items = function
         (Action Income_expense, "Income & Expense / Cash flow report");
         (Action Transactions_flow, "Transactions Flow / Activity report");
         (Action Stock_flow, "Stock–Flow / Reconciliation report");
-        (Action Trend_locus, "Trend / Locus comparison");
         (Action Liquidity, "Liquidity / Conditional balance outlook");
         (Action Multicurrency_spend, "Multicurrency Spend");
       ]

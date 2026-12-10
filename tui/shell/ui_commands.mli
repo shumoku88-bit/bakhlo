@@ -21,7 +21,6 @@ type action =
   | Pace_pool
   | Cycle_boundaries
   | Balance_display
-  | Trend_locus
   | Multicurrency_spend
 
 type item = Group of page | Action of action

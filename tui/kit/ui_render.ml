@@ -17,12 +17,8 @@ type style =
   | Columns of int * style * style
   (* Physical cell of the actual caret, never inferred from user text. *)
   | Input of int
-  (* The colour of one chart series. The renderer picks it from the theme, so
-     a screen never names a terminal colour. *)
-  | Series of int
   (* A row built from styled spans; the row's text is the concatenation of its
-     spans. One row can then carry several meanings, e.g. a chart line whose
-     cells belong to different series. *)
+     spans, so one row can mix styles, e.g. a bold heading among plain cells. *)
   | Spans of (style * string) list
 
 let panel_width = 34

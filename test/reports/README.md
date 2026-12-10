@@ -1,15 +1,14 @@
 # 報告とActualの合計の見本
 
-Actualの日見出し・期間の合計と、6つの報告（収支・活動・残高と流れ・推移・流動性・多通貨）が
+Actualの日見出し・期間の合計と、5つの報告（収支・活動・残高と流れ・流動性・多通貨）が
 同じ帳簿から何を答えるかを、言語に依存しない問いと答えで書く。表示の文言や金額の桁区切りは
 対象外で、数はすべて最小単位の整数（`usd` のscale 2なら `450` は4.50ドル）。中身はすべて合成。
 Bakhloでの確認は `test/reports_tests.ml`。
 
 ## 1つの見本
 
-問いはすべてブロック（書き方は `test/README.md`）。`USE	BOOK` が帳簿、`USE	PRESETS` が周期の
-ファイル（書き方は `test/periods/`）を決める。入力の行は科目（`LIABILITY	科目`）か、
-（科目, Measure）のマス（`TRACK`・`LOCUS`・`POOL`、`<行>	科目	Measure`）。答えられないときは
+問いはすべてブロック（書き方は `test/README.md`）。`USE	BOOK` が帳簿を決める。入力の行は科目
+（`LIABILITY	科目`）か、（科目, Measure）のマス（`TRACK`・`POOL`、`<行>	科目	Measure`）。答えられないときは
 答えの代わりに `REFUSED	<コード>` を書く。コードは問いの種類ごとに下に並べ、どれも
 言語に依存しない（画面の文言は別）。いくつも当てはまるときは、並べた順で最初のもの。
 
@@ -42,22 +41,6 @@ Bakhloでの確認は `test/reports_tests.ml`。
   `EXCLUDED-OPENING`。開始の記帳は残高を決めるもので流れではないので、それを含む窓の `NET` は `?`。
   拒否：`bad-day`（実在しない日）・`empty-window`（始まりが終わりより前でない）・`no-selection`・
   `mixed-measures`（問いと違うMeasureのマス）・`duplicate-selection`。
-- `TREND	<観察日>	<CYCLE|MONTH|DAY>	<範囲>`：`LOCUS` のマス（1〜5個、同じMeasure）ごとに、区切りごとの
-  `POINT	始まり	終わり	日数	COMPLETE|PARTIAL	合計	値`。周期と月の値は合計÷日数の切り捨て、
-  日の値は合計。周期と月は自然な窓の始まりから終わりまで含めば `COMPLETE`（観察日の翌日が
-  終わりでもよい）、履歴の始まりや観察日で窓を切れば `PARTIAL`。日は観察日だけ `PARTIAL`。
-  範囲（`ALL-HISTORY`・`CURRENT-CYCLE`・`CURRENT-MONTH`・`LAST-30-DAYS`）は日ごとのときだけ効き、
-  `SCOPE` 行に実際の範囲を出す。
-  拒否：`bad-observation-day`・`no-locus`・`no-measure`・`too-many-loci`・
-  `unknown-measure:<Measure>`（帳簿にない）・`empty-locus`・`mixed-measures`・
-  `duplicate-locus:<科目>`、それから観察日の周期が決まらないときの期間のコード
-  （`not-configured`・`malformed`・`no-cycle:<日>`・`ambiguous:<日>`・`out-of-range`、
-  `test/periods/`）。
-- `TREND-DEFAULT	<Measure>	<始まり>	<終わり>`：推移を開いたときに選ばれる科目。EXPENSEの科目の
-  うち実績の件数が多い3つ（同じなら動いた量の多い順、次に科目の順）。
-- `TREND-CATALOG	<Measure>`：新しい記帳に使える科目と、そのMeasureで実績に登場する科目の
-  和集合を科目ID順に `CATALOG	科目	Measure` で。HIDDENでも記帳済なら含め、別Measureだけの
-  記帳や未使用のHIDDENは含めない。役割や残高の根拠からは推測しない。
 - `LIQUIDITY	<今日>	<この日まで>`：`POOL	科目	Measure` の今の残高の和 `CURRENT` に、
   その日までのまだの予定を日ごとに足した `POINT	日付	変化	残高`、最後の `FINAL` と一番低い
   `LOW`（今を含む）。拒否：`bad-today`・`bad-horizon`（実在しない日）・
@@ -83,9 +66,6 @@ Bakhloでの確認は `test/reports_tests.ml`。
   履歴以前と全期間、開始記帳の両側、別Measureの開始、日付のない確認。
   行の差は両端の残高差なので不明になり得る。全体の `NET` は記録された流れの和で、
   窓の中の開始記帳を除外したときに不明になる。
-- `trend-history`・`trend-huge`・`trend-clamped`・`trend-thirty`・`trend-leap`・
-  `trend-reversal`：履歴の切り方、負の床平均、601桁、空の科目、scale 2、
-  30暦日と月途中の開始、閏日、返金自身の符号。`trend-catalog` は候補、`trend-malformed` は周期の拒否。
 - `income-expense-comparison`：同じ日数の窓・全窓・空の窓の収支。
   日数と比較窓の決まりそのものは `test/periods/comparison.answers` の
   `ELAPSED`・`SAME-AGE` に置く。

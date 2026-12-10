@@ -30,7 +30,6 @@ type route =
   | Transactions_flow
   | Stock_flow
   | Liquidity
-  | Trend_locus
   | Multicurrency_spend
 
 type env = {

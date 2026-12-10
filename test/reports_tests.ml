@@ -115,60 +115,7 @@ let stock_flow book ~measure ~start ~stop ~track ~liabilities =
           r.unsupported
       @ List.map (fun (id, day) -> Samples.row [ "EXCLUDED-OPENING"; id; day ]) r.excluded_openings
 
-(* 5. Trend / Locus: the chosen Loci's recorded flow by Cycle, Month or Day. *)
-let trend book ~presets ~observed_at ~grain ~scope ~coordinates =
-  let module T = Bakhlo_household.Trend in
-  let grain =
-    match grain with
-    | "CYCLE" -> T.Cycle
-    | "MONTH" -> T.Month
-    | "DAY" -> T.Day
-    | other -> bad ("grain " ^ other)
-  and scope_name = function
-    | T.All_history -> "ALL-HISTORY"
-    | T.Current_cycle -> "CURRENT-CYCLE"
-    | T.Current_month -> "CURRENT-MONTH"
-    | T.Last_30_days -> "LAST-30-DAYS"
-  in
-  let scope =
-    match scope with
-    | "ALL-HISTORY" -> T.All_history
-    | "CURRENT-CYCLE" -> T.Current_cycle
-    | "CURRENT-MONTH" -> T.Current_month
-    | "LAST-30-DAYS" -> T.Last_30_days
-    | other -> bad ("scope " ^ other)
-  in
-  match
-    T.project book ~observed_at ~boundary_presets_text:presets ~grain ~scope
-      ~coordinates:(List.map (fun (locus, measure) -> { T.locus; measure }) coordinates)
-  with
-  | Error why -> refused (T.code why)
-  | Ok s ->
-      Samples.row [ "SCOPE"; s.scope_start; s.scope_end_exclusive; scope_name s.scope ]
-      :: List.concat_map
-           (fun (series : T.series) ->
-             ("SERIES\t" ^ series.coordinate.locus)
-             :: List.map
-                  (fun (p : T.point) ->
-                    Samples.row
-                      [
-                        "POINT";
-                        p.start_day;
-                        p.end_exclusive;
-                        string_of_int p.observed_days;
-                        (if p.complete then "COMPLETE" else "PARTIAL");
-                        money p.total;
-                        money p.value;
-                      ])
-                  (Array.to_list series.points))
-           (Array.to_list s.series)
-
-(* 6. Trend / Locus's default Loci for [start, end). *)
-let trend_default book ~measure ~start ~stop =
-  Bakhlo_household.Trend.initial_series book ~measure ~start_day:start ~end_exclusive:stop
-  |> List.map (fun (c : Bakhlo_household.Trend.coordinate) -> "DEFAULT\t" ^ c.locus)
-
-(* 7. Liquidity: today's selected balance and the open plans through a day. *)
+(* 5. Liquidity: today's selected balance and the open plans through a day. *)
 let liquidity book ~today ~through ~pool =
   let module L = Bakhlo_household.Liquidity in
   match L.compute book ~today ~coords:pool ~assumed_complete_through:through with
@@ -181,7 +128,7 @@ let liquidity book ~today ~through ~pool =
            s.points
       @ [ "FINAL\t" ^ money (L.final_at_horizon s); "LOW\t" ^ money (L.low_water s) ]
 
-(* 8. Multicurrency Spend of [start, end): separate exact families per Measure. *)
+(* 6. Multicurrency Spend of [start, end): separate exact families per Measure. *)
 let multicurrency book ~start ~stop =
   let module M = Bakhlo_household.Multicurrency_spend in
   match M.compute book ~start ~stop with
@@ -231,7 +178,7 @@ let cells keyword body =
       match Samples.fields l with [ k; locus; m ] when k = keyword -> Some (locus, m) | _ -> None)
     body
 
-let answer ~presets book header body =
+let answer book header body =
   match Samples.fields header with
   | [ "EXPENSE-TOTAL"; start; stop ] -> expense_total book ~start ~stop
   | [ "INCOME-EXPENSE"; start; stop ] -> income_expense book ~start ~stop
@@ -239,13 +186,6 @@ let answer ~presets book header body =
   | [ "STOCK-FLOW"; measure; start; stop ] ->
       stock_flow book ~measure ~start ~stop ~track:(cells "TRACK" body)
         ~liabilities:(inputs "LIABILITY" body)
-  | [ "TREND"; observed_at; grain; scope ] ->
-      trend book ~presets ~observed_at ~grain ~scope ~coordinates:(cells "LOCUS" body)
-  | [ "TREND-DEFAULT"; measure; start; stop ] -> trend_default book ~measure ~start ~stop
-  | [ "TREND-CATALOG"; measure ] ->
-      Bakhlo_household.Trend.catalog book ~measure
-      |> List.map (fun (c : Bakhlo_household.Trend.coordinate) ->
-          Samples.row [ "CATALOG"; c.locus; c.measure ])
   | [ "LIQUIDITY"; today; through ] -> liquidity book ~today ~through ~pool:(cells "POOL" body)
   | [ "MULTICURRENCY"; start; stop ] -> multicurrency book ~start ~stop
   | _ -> bad ("question " ^ header)
@@ -254,9 +194,7 @@ let answer ~presets book header body =
 let question_inputs body =
   List.filter
     (fun l ->
-      match Samples.fields l with
-      | ("TRACK" | "LIABILITY" | "LOCUS" | "POOL") :: _ -> true
-      | _ -> false)
+      match Samples.fields l with ("TRACK" | "LIABILITY" | "POOL") :: _ -> true | _ -> false)
     body
 
 let blocks =
@@ -265,9 +203,6 @@ let blocks =
     "INCOME-EXPENSE";
     "TRANSACTIONS-FLOW";
     "STOCK-FLOW";
-    "TREND";
-    "TREND-DEFAULT";
-    "TREND-CATALOG";
     "LIQUIDITY";
     "MULTICURRENCY";
   ]
@@ -277,12 +212,11 @@ let answer use (q : Samples.question) =
     match Samples.context use "BOOK" with Some p -> p | None -> bad "USE BOOK required"
   in
   let book = match B.read (Samples.read "reports" path) with Ok b -> b | Error why -> bad why in
-  let presets = Option.map (Samples.read "reports") (Samples.context use "PRESETS") in
   let header = Samples.row q.header in
-  (header :: question_inputs q.body) @ answer ~presets book header q.body
+  (header :: question_inputs q.body) @ answer book header q.body
 
 let%expect_test "every report sample gives its listed answer" =
   let counts = Samples.create () in
   Samples.run counts ~dir:"reports" ~blocks ~answer;
   Printf.printf "%d report answers, %d failures\n" counts.answers counts.failures;
-  [%expect {| 102 report answers, 0 failures |}]
+  [%expect {| 66 report answers, 0 failures |}]

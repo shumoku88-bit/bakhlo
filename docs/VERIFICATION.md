@@ -11,6 +11,15 @@ From 2026-11-09 (user decision) an entry names its commit (or comes in it) and s
 result, keeping synthetic checks, CI, latest-data checks, physical terminal/IME,
 human acceptance and P7/power loss apart. What changed and why is that commit's message.
 
+## Remove the Trend / Locus report (2026-12-10)
+
+- `./tools/check` and `./tools/format --check` passed (exit 0); `./tools/privacy-scan --all`
+  found no match.
+- The report samples now give 66 answers with 0 failures (102 before; the 36 Trend
+  answers were removed with their samples).
+- Not timed: the only code left on a used path that changed is the Daily Pace chart's
+  value axis, which takes back its row prefix inline. No physical-terminal check.
+
 ## Finish tui/app (2026-12-08)
 
 - `./tools/check` and `./tools/format --check` passed (exit 0).

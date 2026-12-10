@@ -109,7 +109,8 @@ and what ran with its result in `docs/VERIFICATION.md`, never here.
   (`tools/bk-completion.bash`; an fzf picker on plain `bk` was tried and removed the
   same day).
 - Reports (user decision 2026-10-22): improve on LOAM rather than copy it, keeping
-  what LOAM did well (Trend look, I&E summary with Scheduled split, period compare).
+  what LOAM did well (I&E summary with Scheduled split, period compare). User decision
+  (2026-12-10): the Trend / Locus report is removed (unused); Daily Pace keeps its trend.
   Order reports by what the household's data shows matters; default to the configured
   cycle. A Locus with bounded history must still be reported (unknown only before its
   start), never refuse the whole report.

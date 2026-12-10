@@ -60,25 +60,6 @@ let bg c = A.bg (color c)
 let bold = A.st A.bold
 let active = A.(fg cyan ++ st reverse ++ st bold)
 
-(* The chart series colours: the terminal's own ANSI slots in the Terminal
-   theme, the theme's indexed palette otherwise. User choices (2026-10-24):
-   cyan reads close to blue, so it is the last slot, and red stands out too
-   much, so the third is yellow as in LOAM; the three default Trend series are
-   blue, magenta and yellow. No green, which would pair with cyan. The Bakhlo
-   themes keep their tuned indexed colours. A further series stays in the plain
-   foreground and keeps its marker glyph, so the chart still reads in
-   monochrome. *)
-let terminal_series = [ A.blue; A.magenta; A.yellow; A.cyan ]
-
-let series_attributes theme index =
-  match P.palette theme with
-  | None -> (
-      match List.nth_opt terminal_series index with Some color -> A.fg color | None -> A.empty)
-  | Some palette -> (
-      match List.nth_opt (Array.to_list palette.P.series) index with
-      | Some color -> fg color
-      | None -> fg palette.foreground ++ bg palette.background)
-
 let attributes theme style =
   match P.palette theme with
   | None -> (
@@ -88,7 +69,6 @@ let attributes theme style =
       | C.Focused_frame -> A.(fg cyan ++ st bold)
       | C.Heading | C.Status | C.Panel_heading -> bold
       | C.Panel | C.Chrome | C.Frame -> A.empty
-      | C.Series index -> series_attributes theme index
       | C.Spans _ -> A.empty)
   | Some palette -> (
       match style with
@@ -102,7 +82,6 @@ let attributes theme style =
       | C.Panel -> fg palette.panel_foreground ++ bg palette.panel_background
       | C.Panel_heading -> fg palette.panel_foreground ++ bg palette.panel_background ++ bold
       | C.Panel_active -> fg palette.selected_foreground ++ bg palette.selected_background ++ bold
-      | C.Series index -> series_attributes theme index
       | C.Spans _ -> fg palette.foreground ++ bg palette.background)
 
 (* An editor's border says what it will do: create, change or cancel. The ANSI

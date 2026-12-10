@@ -67,46 +67,11 @@ let run () =
     && ansi (slice 3 4 nested) = ansi (text "財布")
     && ansi (slice 8 1 nested) = ansi (text ~attr:(attributes P.Terminal C.Active) "|"))
     "Notty-nested-columns-preserve-native-caret-style";
-  (* The chart series colours: the terminal's own ANSI slots in the Terminal
-     theme, the theme's indexed palette otherwise, and never a truecolor. The
-     Terminal slots are the user's choice: blue, magenta, yellow, then cyan;
-     no red and no green. *)
-  List.iter
-    (fun (theme, expected) ->
-      let series = lines theme [ (C.Series 0, "●") ] in
-      F.require
-        (ansi (slice 0 1 series) = ansi (text ~attr:(A.fg expected) "●"))
-        "Notty-series-colour-matches-the-theme")
-    [ (P.Terminal, A.blue); (P.Bakhlo_light, xterm 25); (P.Bakhlo_dark, xterm 75) ];
-  List.iter
-    (fun index ->
-      let series = lines P.Terminal [ (C.Series index, "●") ] in
-      F.require
-        (ansi (slice 0 1 series) <> ansi (text "●"))
-        "Notty-every-terminal-series-slot-has-a-colour")
-    [ 0; 1; 2; 3 ];
-  F.require
-    (not
-       (List.exists
-          (fun index ->
-            let attr = attributes P.Terminal (C.Series index) in
-            A.equal attr (A.fg A.red) || A.equal attr (A.fg A.green))
-          [ 0; 1; 2; 3 ]))
-    "Notty-terminal-series-avoid-red-and-green";
-  F.require
-    (A.equal (attributes P.Terminal (C.Series 2)) (A.fg A.yellow)
-    && not
-         (List.exists
-            (fun index -> A.equal (attributes P.Terminal (C.Series index)) (A.fg A.cyan))
-            [ 0; 1; 2 ]))
-    "Notty-three-terminal-series-keep-blue-apart-from-cyan";
-  let spanned = lines P.Terminal [ (C.Spans [ (C.Plain, "a"); (C.Series 1, "b") ], "ab") ] in
+  let spanned = lines P.Terminal [ (C.Spans [ (C.Plain, "a"); (C.Heading, "b") ], "ab") ] in
   F.require
     (ansi (slice 0 1 spanned) = ansi (text "a")
-    && ansi (slice 1 1 spanned) = ansi (text ~attr:(A.fg A.magenta) "b"))
+    && ansi (slice 1 1 spanned) = ansi (text ~attr:(A.st A.bold) "b"))
     "Notty-span-cells-keep-their-own-style";
-  let neutral = lines P.Terminal [ (C.Series 9, "●") ] in
-  F.require (ansi (slice 0 1 neutral) = ansi (text "●")) "Notty-a-further-series-stays-neutral";
   List.iter
     (fun (style, expected) ->
       F.require (A.equal (attributes P.Terminal style) expected) "Notty-terminal-default-style")

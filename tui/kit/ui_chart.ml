@@ -184,109 +184,17 @@ let axis_width ~width_of width scale label =
     (List.fold_left (fun widest tick -> max widest (width_of (label tick))) 3 scale.ticks)
     (max 3 (width / 4))
 
-(* The axis prefix of one row: the tick label at that row, or the note. *)
-let axis_prefix ~width_of ~axis ~height ~scale ~label ?(note = fun _ -> "") row =
-  match List.find_opt (fun tick -> row_for_value height scale.range tick = row) scale.ticks with
-  | Some tick ->
-      let value = label tick in
-      O.pad_left ~width_of axis (if width_of value <= axis then value else "…") ^ " ┤ "
-  | None -> O.pad ~width_of axis (note row) ^ " │ "
-
+(* Each row's prefix is the tick label at that row, or the note. *)
 let with_value_axis ~width_of ~axis ~height ~scale ~label ?(note = fun _ -> "") rows =
   let rows = Array.of_list rows in
   List.init height (fun row ->
-      let prefix = axis_prefix ~width_of ~axis ~height ~scale ~label ~note row in
+      let prefix =
+        match
+          List.find_opt (fun tick -> row_for_value height scale.range tick = row) scale.ticks
+        with
+        | Some tick ->
+            let value = label tick in
+            O.pad_left ~width_of axis (if width_of value <= axis then value else "…") ^ " ┤ "
+        | None -> O.pad ~width_of axis (note row) ^ " │ "
+      in
       prefix ^ if row < Array.length rows then rows.(row) else "")
-
-(* The same axis for rows of spans: the prefix is a plain span of its own. *)
-let with_value_axis_spans ~width_of ~axis ~height ~scale ~label ?(note = fun _ -> "") rows =
-  let rows = Array.of_list rows in
-  List.init height (fun row ->
-      let prefix = axis_prefix ~width_of ~axis ~height ~scale ~label ~note row in
-      if row < Array.length rows then (O.Plain, prefix) :: rows.(row) else [ (O.Plain, prefix) ])
-
-(* Several series share one braille grid: masks are unioned so a column never
-   overwrites another series, and each series' marker sits on its selected
-   value when that cell carries no line. *)
-type spans = (O.style * string) list
-(** A row of styled spans: the text of the row is the concatenation of its
-    spans, so one chart row can name the series each of its cells belongs to. *)
-
-type owner = Line of int | Marked | Quiet
-
-let multi_line_spans ~width ~height ~series ~selected ~range ~grid_rows ~markers ?(guides = []) () =
-  let width = max 1 width and height = max 1 height in
-  let series = List.map Array.of_list series in
-  let samples = List.map (fun values -> series_sample (Array.to_list values)) series in
-  let count = match series with values :: _ -> Array.length values | [] -> 0 in
-  (* The cell's dots and the series that owns the cell: an overlapping cell
-     takes the later series' colour, because the braille glyph keeps every
-     series' dots and one cell can only carry one colour. The marker glyphs
-     still name both series. *)
-  let cell_of_series = List.mapi (fun index sample -> (index, sample)) samples in
-  let mask_and_owner cell_x cell_y =
-    List.fold_left
-      (fun (mask, owner) (index, sample) ->
-        let bits = braille_mask sample range width height cell_x cell_y in
-        if bits = 0 then (mask, owner) else (mask lor bits, Some index))
-      (0, None) cell_of_series
-  in
-  let selected_x = x_for_index width count selected in
-  let marker_at =
-    List.filter_map
-      (fun (index, values) ->
-        if selected >= 0 && selected < Array.length values && index < List.length markers then
-          Some
-            (row_for_value (height * 4) range values.(selected) / 4, List.nth markers index, index)
-        else None)
-      (List.mapi (fun index values -> (index, values)) series)
-  in
-  (* As in LOAM, the selected values' markers win over the line; two markers in
-     one cell become one shared mark rather than a false time position. *)
-  let cells_of_row row =
-    List.init width (fun col ->
-        match if col = selected_x then List.filter (fun (y, _, _) -> y = row) marker_at else [] with
-        | [ (_, marker, index) ] -> (Line index, marker)
-        | _ :: _ :: _ -> (Marked, "◎")
-        | [] ->
-            let mask, owner = mask_and_owner col row in
-            if mask <> 0 then
-              ((match owner with Some index -> Line index | None -> Quiet), glyph mask)
-            else if col = selected_x then (Quiet, "│")
-            else if List.mem col guides then (Quiet, "┊")
-            else if List.mem row grid_rows then (Quiet, "┄")
-            else (Quiet, " "))
-  in
-  (* Consecutive cells of one owner become one span; the span's text is built
-     in a buffer, so the rows stay linear in their width. *)
-  let spans_of_cells cells =
-    let flush owner buffer acc = (owner, Buffer.contents buffer) :: acc in
-    let rec loop owner buffer acc = function
-      | [] -> List.rev (flush owner buffer acc)
-      | (cell_owner, glyph) :: rest ->
-          if cell_owner = owner then begin
-            Buffer.add_string buffer glyph;
-            loop owner buffer acc rest
-          end
-          else begin
-            let acc = flush owner buffer acc in
-            Buffer.clear buffer;
-            Buffer.add_string buffer glyph;
-            loop cell_owner buffer acc rest
-          end
-    in
-    match cells with
-    | [] -> []
-    | (owner, glyph) :: rest ->
-        let buffer = Buffer.create 16 in
-        Buffer.add_string buffer glyph;
-        loop owner buffer [] rest
-  in
-  List.init height (fun row ->
-      let cells = cells_of_row row in
-      spans_of_cells cells
-      |> List.map (fun (owner, text) ->
-          let style =
-            match owner with Line index -> O.Series index | Marked -> O.Active | Quiet -> O.Chrome
-          in
-          (style, text)))

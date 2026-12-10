@@ -23,7 +23,7 @@ The dated log of earlier passes is in Git at `5b48008:docs/HANDOFF.md`; evidence
   109,500 (reviewed only when felt slow).
 - **Household core.** `household/` owns every household rule: `Book` (entries, plans,
   balances, Daily Pace, past paces), `Record` (the Record form), `Amount`, `Day`, `Period`
-  and the reports (`Income_expense`, `Transactions_flow`, `Stock_flow`, `Trend`,
+  and the reports (`Income_expense`, `Transactions_flow`, `Stock_flow`,
   `Liquidity`, `Multicurrency_spend`). Refusals are codes; screens only word and format.
   User decisions (2026-11-08): HIDDEN only blocks new money flows (a correction keeping
   its Loci and a refund to its target's Loci are saved, unlike LOAM), and the refund of

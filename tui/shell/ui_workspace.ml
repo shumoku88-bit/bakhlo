@@ -14,7 +14,6 @@ type route = Screen.route =
   | Transactions_flow
   | Stock_flow
   | Liquidity
-  | Trend_locus
   | Multicurrency_spend
 
 type t = { route : route; focus_day : string; measure : string }

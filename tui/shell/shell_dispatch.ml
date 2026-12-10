@@ -345,7 +345,6 @@ let open_command state = function
   | M.Liquidity -> open_route state W.Liquidity
   | M.Multicurrency_spend -> open_route state W.Multicurrency_spend
   | M.Transactions_flow -> open_route state W.Transactions_flow
-  | M.Trend_locus -> open_route state W.Trend_locus
   | M.Pace_pool ->
       {
         state with
